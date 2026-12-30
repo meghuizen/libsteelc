@@ -10,6 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 steelc-simdstr = { path = "../simdstr" }
+steelc-alloc = { path = "../alloc" }
 
 [[bin]]
 name = "printf_format"
@@ -32,5 +33,11 @@ doc = false
 [[bin]]
 name = "ld_reloc"
 path = "fuzz_targets/ld_reloc.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "alloc_ops"
+path = "fuzz_targets/alloc_ops.rs"
 test = false
 doc = false

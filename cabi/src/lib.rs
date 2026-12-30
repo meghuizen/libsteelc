@@ -3,4 +3,5 @@
 //! against `abi`.
 #![no_std]
 
+mod alloc;
 mod string;

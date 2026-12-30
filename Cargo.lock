@@ -9,11 +9,15 @@ version = "0.0.1"
 [[package]]
 name = "steelc-alloc"
 version = "0.0.1"
+dependencies = [
+ "steelc-sys",
+]
 
 [[package]]
 name = "steelc-cabi"
 version = "0.0.1"
 dependencies = [
+ "steelc-alloc",
  "steelc-simdstr",
 ]
 

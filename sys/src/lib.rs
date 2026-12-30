@@ -38,6 +38,8 @@ pub mod mman {
     pub const MADV_FREE: usize = 8;
 }
 
+pub use arch::trap;
+
 /// Raw mmap(2). Returns the address or -errno.
 ///
 /// # Safety

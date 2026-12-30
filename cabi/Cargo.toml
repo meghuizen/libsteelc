@@ -12,6 +12,7 @@ crate-type = ["rlib"]
 
 [dependencies]
 steelc-simdstr = { path = "../simdstr" }
+steelc-alloc = { path = "../alloc" }
 
 [lints]
 workspace = true

@@ -14,6 +14,13 @@ pub mod nr {
     pub const GETRANDOM: usize = 278;
 }
 
+/// Immediate process-fatal trap (SIGTRAP/SIGILL): the hardening abort
+/// primitive. No unwinding, no handlers consulted by us, no return.
+#[inline]
+pub fn trap() -> ! {
+    unsafe { core::arch::asm!("brk #0x1", options(noreturn, nomem, nostack)) }
+}
+
 /// Two-argument raw syscall.
 ///
 /// # Safety

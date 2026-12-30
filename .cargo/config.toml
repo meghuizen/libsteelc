@@ -3,6 +3,8 @@
 # without a VM or image. Requires: qemu-user (apt: qemu-user) and the rust targets.
 [target.aarch64-unknown-linux-musl]
 runner = "qemu-aarch64"
+# Static musl target: rust-lld links it without a cross-gcc on the host.
+linker = "rust-lld"
 [target.riscv64gc-unknown-linux-musl]
 runner = "qemu-riscv64"
 [target.s390x-unknown-linux-gnu]
