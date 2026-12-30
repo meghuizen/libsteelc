@@ -1,0 +1,9 @@
+[package]
+name = "steelc-verify"
+description = "Host-side checks: abi diff, symbol coverage, layout checks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

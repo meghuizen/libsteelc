@@ -1,0 +1,20 @@
+# Supply-chain gate: MIT or dual-licensed-with-MIT only. Any (L)GPL dependency fails the build.
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",                      # only when dual-licensed with MIT; see SECURITY.md
+    "Apache-2.0 WITH LLVM-exception",
+    "Unicode-3.0",
+]
+confidence-threshold = 1.0
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[advisories]
+yanked = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

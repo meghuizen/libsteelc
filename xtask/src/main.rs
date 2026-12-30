@@ -1,0 +1,131 @@
+//! Single entry point for build/test/CI: `cargo xtask <cmd>`. Local == CI.
+//! Deliberately dependency-free so the orchestrator itself builds in seconds.
+use std::env;
+use std::process::{exit, Command};
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let cmd = args.first().map(String::as_str).unwrap_or("help");
+    let rest = &args[1..];
+    let code = match cmd {
+        "check" => check(),
+        "test" => test(rest),
+        "abi-check" => abi_check(),
+        "dist" => todo_stage("dist: libc.a/libc.so/crt/sysroot per arch (phase 1, build-std)"),
+        "smoke" => todo_stage(
+            "smoke: busybox/zlib/sqlite + TLS (OpenSSL, rustls, X25519+ML-KEM) (phase 2+)",
+        ),
+        "bench" => todo_stage(
+            "bench: malloc/string vs musl+glibc; instruction counts as the gate (phase 2)",
+        ),
+        "fuzz" => todo_stage(
+            "fuzz: cargo +nightly fuzz run <target> -- -max_total_time=<budget> (see fuzz/)",
+        ),
+        "ci" => ci(rest),
+        _ => {
+            help();
+            2
+        }
+    };
+    exit(code);
+}
+
+fn help() {
+    eprintln!(
+        "cargo xtask <check|test [--fast]|abi-check|dist|smoke|bench|fuzz|ci [--quick|--full]>"
+    );
+    eprintln!("Tiers: check = seconds (save), test --fast = <1 min (commit), ci --quick = PR, ci --full = nightly.");
+}
+
+fn run(desc: &str, mut c: Command) -> i32 {
+    eprintln!("== {desc}");
+    match c.status() {
+        Ok(s) if s.success() => 0,
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("xtask: failed to start: {e}");
+            1
+        }
+    }
+}
+
+/// Tier 1: the cheapest checks. TODO: affected-only via git diff -> crate map.
+fn check() -> i32 {
+    let mut code = run("fmt", {
+        let mut c = Command::new("cargo");
+        c.args(["fmt", "--all", "--check"]);
+        c
+    });
+    if code == 0 {
+        code = run("clippy", {
+            let mut c = Command::new("cargo");
+            c.args([
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ]);
+            c
+        });
+    }
+    code
+}
+
+/// Tier 2 (--fast, host arch) or full (all tiers via qemu-user runners).
+fn test(rest: &[String]) -> i32 {
+    let fast = rest.iter().any(|a| a == "--fast");
+    let mut code = run("unit (host)", {
+        let mut c = Command::new("cargo");
+        c.args(["test", "--workspace"]);
+        c
+    });
+    if code == 0 && !fast {
+        // Multi-arch kernel tests: same property tests, different runner (qemu-user).
+        for target in ["aarch64-unknown-linux-musl"] {
+            eprintln!("== kernels on {target} via qemu-user (runner in .cargo/config.toml)");
+            let mut c = Command::new("cargo");
+            c.args(["test", "-p", "steelc-simdstr", "--target", target]);
+            code = run(target, c);
+            if code != 0 {
+                break;
+            }
+        }
+        eprintln!("(libc-test + glibc subset: see tests/, wired up in phase 1)");
+    }
+    code
+}
+
+fn abi_check() -> i32 {
+    eprintln!("== abi-check: diff symbols+layouts against headers/musl (scripts/fetch-musl.sh)");
+    eprintln!("TODO phase 1: verify::symbol_coverage + layout diff; fails on any deviation.");
+    0
+}
+
+fn todo_stage(msg: &str) -> i32 {
+    eprintln!("TODO {msg}");
+    0
+}
+
+type Stage = (&'static str, fn() -> i32);
+
+/// Release-blocking order, cheapest first (fail fast).
+fn ci(rest: &[String]) -> i32 {
+    let full = rest.iter().any(|a| a == "--full");
+    let stages: &[Stage] = &[("check", check as fn() -> i32), ("abi-check", abi_check)];
+    for (name, f) in stages {
+        let c = f();
+        if c != 0 {
+            eprintln!("ci: stage {name} failed");
+            return c;
+        }
+    }
+    let fast_args = ["--fast".to_string()];
+    let c = test(if full { &[] } else { &fast_args });
+    if c != 0 {
+        return c;
+    }
+    eprintln!("(hardening/smoke/bench/fuzz stages follow the phasing; see docs/)");
+    0
+}

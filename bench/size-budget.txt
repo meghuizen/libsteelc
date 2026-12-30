@@ -1,0 +1,3 @@
+# artifact | reference | budget
+libc.so (stripped)        | musl libc.so same tag/arch | <= +10%
+hello-static (stripped)   | musl-gcc hello             | <= +10%

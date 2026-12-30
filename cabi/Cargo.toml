@@ -1,0 +1,17 @@
+[package]
+name = "steelc-cabi"
+description = "extern \"C\" export layer: becomes libc.a / libc.so; delegates, contains no logic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+# Phase 0: rlib so `cargo check/test` works. Phase 1 (dist build):
+# ["staticlib", "cdylib"] via `cargo xtask dist` with build-std and a custom target.
+crate-type = ["rlib"]
+
+[dependencies]
+steelc-simdstr = { path = "../simdstr" }
+
+[lints]
+workspace = true

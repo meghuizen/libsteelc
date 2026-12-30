@@ -1,0 +1,9 @@
+[package]
+name = "steelc-simdstr"
+description = "mem*/str* kernels, one source, SIMD tiers via the Lanes trait"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

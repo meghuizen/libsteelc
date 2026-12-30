@@ -1,0 +1,14 @@
+# Multi-arch inner loop: QEMU user mode as the test runner per target.
+# `cargo test --target aarch64-unknown-linux-musl` then runs locally in seconds,
+# without a VM or image. Requires: qemu-user (apt: qemu-user) and the rust targets.
+[target.aarch64-unknown-linux-musl]
+runner = "qemu-aarch64"
+[target.riscv64gc-unknown-linux-musl]
+runner = "qemu-riscv64"
+[target.s390x-unknown-linux-gnu]
+runner = "qemu-s390x"
+[target.powerpc64le-unknown-linux-musl]
+runner = "qemu-ppc64le"
+
+[alias]
+xtask = "run --package xtask --"

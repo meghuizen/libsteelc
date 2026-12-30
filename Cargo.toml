@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "abi",
+    "sys",
+    "rt",
+    "alloc",
+    "simdstr",
+    "stdio",
+    "math",
+    "thread",
+    "net",
+    "ld",
+    "cabi",
+    "compat-glibc",
+    "verify",
+    "xtask",
+]
+# fuzz/ is deliberately outside the workspace: cargo-fuzz manages its own
+# profiles and libfuzzer-sys does not belong in the normal dependency graph.
+exclude = ["fuzz", "tests/libc-test/upstream"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+# The ABI is frozen; semver applies to the implementation only.

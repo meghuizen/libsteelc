@@ -1,0 +1,48 @@
+# Same steps as locally: everything is `cargo xtask ...`. Fail fast: cheapest first.
+trigger:
+  branches: { include: [ main ] }
+
+pool: { vmImage: ubuntu-latest }
+
+variables:
+  CARGO_TERM_COLOR: always
+  RUSTC_WRAPPER: ''   # TODO: enable sccache + a cache task for target/
+
+stages:
+  - stage: Check          # seconds
+    jobs:
+      - job: check
+        steps:
+          - script: rustup component add rustfmt clippy
+            displayName: toolchain
+          - script: cargo xtask check
+            displayName: fmt + clippy
+          - script: cargo install cargo-deny --locked && cargo deny check
+            displayName: licenses + advisories (only needed when Cargo.lock changes)
+            condition: succeeded()  # TODO: path condition on Cargo.lock
+  - stage: Test           # minutes; qemu-user for non-host arches
+    dependsOn: Check
+    jobs:
+      - job: test
+        steps:
+          - script: sudo apt-get update && sudo apt-get install -y qemu-user
+            displayName: qemu-user runners
+          - script: rustup target add aarch64-unknown-linux-musl
+            displayName: cross targets
+          - script: cargo xtask ci --quick
+            displayName: ci --quick (abi-check, unit, kernels on all tiers, fuzz smoke)
+  - stage: Nightly        # scheduled: full matrix, long fuzz, bench trends
+    dependsOn: Test
+    condition: and(succeeded(), eq(variables['Build.Reason'], 'Schedule'))
+    jobs:
+      - job: full
+        timeoutInMinutes: 240
+        steps:
+          - script: cargo xtask ci --full
+            displayName: ci --full
+
+schedules:
+  - cron: "0 2 * * *"
+    displayName: nightly full matrix
+    branches: { include: [ main ] }
+    always: true

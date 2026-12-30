@@ -1,0 +1,9 @@
+[package]
+name = "steelc-rt"
+description = "Startup (_start), TLS, crt objects, thread bring-up"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

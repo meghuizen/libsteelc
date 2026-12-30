@@ -1,0 +1,11 @@
+# bacon: watch loop for the fastest feedback (cargo install bacon).
+# `bacon` runs the check job on every save; `bacon test` runs the host tests.
+[jobs.check]
+command = ["cargo", "xtask", "check"]
+need_stdout = true
+
+[jobs.test]
+command = ["cargo", "xtask", "test", "--fast"]
+need_stdout = true
+
+default_job = "check"

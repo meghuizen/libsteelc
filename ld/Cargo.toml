@@ -1,0 +1,9 @@
+[package]
+name = "steelc-ld"
+description = "Dynamic linker: /lib/ld-musl-<arch>.so.1 (phase 3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

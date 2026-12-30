@@ -1,0 +1,9 @@
+# musl libc-test (gate: 100% pass)
+
+Upstream as a submodule (MIT):
+
+    git submodule add git://repo.or.cz/libc-test tests/libc-test/upstream
+
+`run.sh` builds libc-test against the libsteelc sysroot (from `cargo xtask dist`)
+and runs it; on non-host arches under qemu-user. Waivers: only the ones musl
+itself documents, recorded in waivers.txt with a reason per line.

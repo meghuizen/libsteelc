@@ -1,0 +1,5 @@
+# path-or-test | reason (by construction, not convenience)
+elf/tst-tunables*        | glibc tunables do not exist in the musl ABI
+elf/*ver*                | symbol versioning is deliberately not part of the musl ABI
+nss/*                    | NSS plugins deliberately unsupported (security + glibc-specific)
+locale/* (partially)     | musl locale model: UTF-8 always on, minimal LC_*

@@ -1,0 +1,34 @@
+# Security policy
+
+Principle: every hardening measure is on by default; performance modes are opt-in.
+
+## Baseline (release-blocking, see `cargo xtask ci`)
+
+- Artifacts: full RELRO + BIND_NOW, PIE by default via the toolchain wrapper,
+  stack-protector symbols with a random guard from getrandom(2).
+- _FORTIFY_SOURCE=3: all __*_chk variants implemented.
+- Control flow: x86-64 CET (IBT + shadow stack), aarch64 BTI + PAC; ld.so
+  enforces GNU property notes. Check: `scripts/check-hardening.sh`.
+- Allocator: out-of-band metadata, double-free/invalid-free abort, randomized
+  placement, quarantine; zero-on-free for small classes by default, full opt-in.
+- setjmp/longjmp pointer mangling; %n rejected in writable format strings.
+- Entropy: getrandom(2) only.
+- crypt(): yescrypt and bcrypt; DES/MD5 verify-only.
+
+## The post-quantum boundary
+
+libsteelc contains no TLS and no public-key crypto. ML-KEM/ML-DSA belong in the
+stack above. The libc duty here: block nothing, provide one reliable entropy
+source, implement no RNG of its own. The TLS smoke test (OpenSSL and rustls,
+hybrid X25519+ML-KEM handshake) is release-blocking.
+
+## Fuzzing
+
+Targets under `fuzz/fuzz_targets`: printf format parser, strtod, DNS answer
+parser, ld.so reloc parser. Corpus lives in the repo;
+`cargo xtask fuzz --budget <min>` runs in CI.
+
+## Reporting a vulnerability
+
+Report privately to the maintainers (TODO: contact). No public issues for
+unreleased fixes.

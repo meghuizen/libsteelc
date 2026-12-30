@@ -1,0 +1,36 @@
+[package]
+name = "libsteelc-fuzz"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+steelc-simdstr = { path = "../simdstr" }
+
+[[bin]]
+name = "printf_format"
+path = "fuzz_targets/printf_format.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "strtod"
+path = "fuzz_targets/strtod.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "dns_parse"
+path = "fuzz_targets/dns_parse.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "ld_reloc"
+path = "fuzz_targets/ld_reloc.rs"
+test = false
+doc = false

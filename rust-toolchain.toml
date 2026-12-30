@@ -1,0 +1,6 @@
+# Phase 0: stable is enough to check the scaffolding.
+# Phase 1+: pin an exact nightly (build-std, naked_asm) and bump deliberately, e.g.:
+#   channel = "nightly-2026-12-01"
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy", "miri"]
