@@ -5,7 +5,18 @@
 //! implemented set auditable until then.
 
 /// malloc family (exported by cabi with the interim `steelc_` prefix).
-pub const MALLOC_FAMILY: &[&str] = &["malloc", "free", "calloc", "realloc", "malloc_usable_size"];
+pub const MALLOC_FAMILY: &[&str] = &[
+    "malloc",
+    "free",
+    "calloc",
+    "realloc",
+    "reallocarray",
+    "aligned_alloc",
+    "memalign",
+    "posix_memalign",
+    "valloc",
+    "malloc_usable_size",
+];
 
 /// mem*/str* kernels exported so far.
 pub const STRING_FAMILY: &[&str] = &["memcpy", "memset", "memcmp", "strlen", "memchr"];

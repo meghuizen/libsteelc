@@ -12,6 +12,10 @@ Principle: every hardening measure is on by default; performance modes are opt-i
 - Allocator: out-of-band metadata, double-free/invalid-free abort, randomized
   placement, quarantine; zero-on-free for small classes by default, full opt-in.
 - setjmp/longjmp pointer mangling; %n rejected in writable format strings.
+- Performance opt-in: the `insecure-perf` build feature of steelc-alloc
+  disables quarantine, zero-on-free and randomized placement (calloc then
+  zeroes at allocation; double-free aborts and out-of-band metadata stay).
+  Never a default; shipping artifacts build without it.
 - Entropy: getrandom(2) only.
 - crypt(): yescrypt and bcrypt; DES/MD5 verify-only.
 

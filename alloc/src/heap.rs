@@ -1,13 +1,18 @@
-//! Sharded heaps (stage 2 of docs/alloc-design.md). Each shard owns
-//! segments, bins and a dirty list; a thread maps to a shard by hashing the
-//! architecture thread pointer (interim key per docs/rt-design.md — rt's
-//! TCB slot replaces the hash in rt phase B; per-CPU rseq keying is the
-//! bench-decided alternative). A free from the owning shard takes that
-//! shard's lock; a cross-shard free is lock-free via the slab's remote
-//! bitmap plus a Treiber dirty list the owner drains on its alloc path.
-//! Locks are bounded-spin then futex-park.
+//! Sharded heaps (stages 2+3 of docs/alloc-design.md). Each shard owns
+//! segments, bins, a quarantine ring and a dirty list; a thread maps to a
+//! shard by hashing the architecture thread pointer (interim key per
+//! docs/rt-design.md). A free from the owning shard takes that shard's
+//! lock; a cross-shard free is lock-free via the slab's remote bitmap plus
+//! a Treiber dirty list the owner drains on its alloc path. Locks are
+//! bounded-spin then futex-park.
+//!
+//! Bin invariant: a slab is linked in its class bin exactly when its free
+//! bitmap has a set bit (`summary != 0`). Quarantined slots are not free.
+//!
+//! The `insecure-perf` feature (SECURITY.md opt-in) disables quarantine,
+//! zero-on-free and randomized placement; calloc then zeroes at allocation.
 
-use crate::classes::{class_to_size, size_to_class, NUM_CLASSES, SMALL_MAX};
+use crate::classes::{class_to_size, size_to_class, MIN_ALIGN, NUM_CLASSES, SMALL_MAX};
 use crate::pagemap;
 use crate::segment::{
     self, Region, SlabMeta, CLASS_NONE, KIND_HUGE, KIND_SLABBED, NOT_QUEUED, SEGMENT_SIZE,
@@ -20,6 +25,11 @@ use steelc_sys as sys;
 /// Shard count: power of two; enough that thread-pointer hashing rarely
 /// collides on common core counts.
 const SHARDS: usize = 64;
+/// Quarantine ring entries per shard (FIFO delay before slot reuse).
+const RING: usize = 128;
+
+/// Hardening switches (SECURITY.md: on by default, perf mode opt-in).
+const HARDENED: bool = !cfg!(feature = "insecure-perf");
 
 /// Bounded-spin futex mutex (0 free, 1 locked, 2 locked with waiters).
 struct Lock(AtomicU32);
@@ -55,11 +65,26 @@ impl Lock {
     }
 }
 
+/// One quarantine ring entry: a freed slot waiting out its delay.
+#[derive(Clone, Copy)]
+struct QEntry {
+    slab: *mut SlabMeta,
+    slot: u32,
+}
+
 struct Heap {
-    /// Per class: slabs that still have a free slot (intrusive `next`).
+    /// Per class: slabs with a free slot (intrusive `next`; bin invariant).
     bins: [*mut SlabMeta; NUM_CLASSES],
-    /// Slabs of this shard's segments not bound to any class yet.
+    /// Slabs of this shard's segments not bound to any class.
     free_slabs: *mut SlabMeta,
+    /// One retired-but-kept segment (storage decommitted) to damp
+    /// mmap/munmap churn.
+    cached_region: *mut Region,
+    /// FIFO quarantine of freed slots (hardened mode).
+    ring: [QEntry; RING],
+    ring_pos: usize,
+    /// Randomized-placement state; seeded from getrandom on first use.
+    rng: u64,
 }
 
 struct Shard {
@@ -79,6 +104,13 @@ const SHARD_INIT: Shard = Shard {
     heap: UnsafeCell::new(Heap {
         bins: [core::ptr::null_mut(); NUM_CLASSES],
         free_slabs: core::ptr::null_mut(),
+        cached_region: core::ptr::null_mut(),
+        ring: [QEntry {
+            slab: core::ptr::null_mut(),
+            slot: 0,
+        }; RING],
+        ring_pos: 0,
+        rng: 0,
     }),
     dirty: AtomicUsize::new(0),
 };
@@ -101,6 +133,95 @@ fn locked<R>(s: usize, f: impl FnOnce(&Shard, &mut Heap) -> R) -> R {
     r
 }
 
+/// Placement rng for this heap (hardened mode), seeded lazily.
+fn placement_rng(heap: &mut Heap) -> Option<&mut u64> {
+    if !HARDENED {
+        return None;
+    }
+    while heap.rng == 0 {
+        let mut seed = [0u8; 8];
+        if sys::getrandom(&mut seed, 0) != 8 {
+            sys::trap(); // SECURITY.md: no fallback entropy
+        }
+        heap.rng = u64::from_ne_bytes(seed);
+    }
+    Some(&mut heap.rng)
+}
+
+/// Bookkeeping after slots became free on `slab` (lock held): link it into
+/// its bin when it just gained its first free slot, and unbind it when it
+/// is fully free and the bin has another slab.
+fn after_release(heap: &mut Heap, slab: *mut SlabMeta, was_unlinked: bool) {
+    // SAFETY: lock held; slab is live and bound.
+    unsafe {
+        let class = (*slab).class.load(Ordering::Relaxed) as usize;
+        let slots = (*slab).slots();
+        if was_unlinked && slots.summary != 0 {
+            slots.next = heap.bins[class];
+            heap.bins[class] = slab;
+        }
+        if slots.used == 0
+            && slots.quarantined == 0
+            && (heap.bins[class] != slab || !slots.next.is_null())
+            && (*slab).dirty_next().load(Ordering::Relaxed) == NOT_QUEUED
+        {
+            unlink_from_bin(heap, class, slab);
+            let remaining = (*slab).unbind();
+            slots.next = heap.free_slabs;
+            heap.free_slabs = slab;
+            if remaining == 0 {
+                retire_segment(heap, (*slab).region());
+            }
+        }
+    }
+}
+
+/// Remove `slab` from its bin list (lock held; it must be linked).
+fn unlink_from_bin(heap: &mut Heap, class: usize, slab: *mut SlabMeta) {
+    // SAFETY: lock held; bin lists are owner-domain state.
+    unsafe {
+        if heap.bins[class] == slab {
+            heap.bins[class] = (*slab).slots().next;
+            return;
+        }
+        let mut cur = heap.bins[class];
+        while !cur.is_null() {
+            let next = (*cur).slots().next;
+            if next == slab {
+                (*cur).slots().next = (*slab).slots().next;
+                return;
+            }
+            cur = next;
+        }
+        sys::trap(); // bin invariant broken
+    }
+}
+
+/// A segment went fully unbound: pull its slabs off the free list, then
+/// cache it (first) or unmap it. Lock held.
+fn retire_segment(heap: &mut Heap, region: *mut Region) {
+    // SAFETY: lock held; all of region's slabs sit on this shard's lists.
+    unsafe {
+        let mut kept = core::ptr::null_mut();
+        let mut cur = heap.free_slabs;
+        while !cur.is_null() {
+            let next = (*cur).slots().next;
+            if (*cur).region() != region {
+                (*cur).slots().next = kept;
+                kept = cur;
+            }
+            cur = next;
+        }
+        heap.free_slabs = kept;
+        if heap.cached_region.is_null() {
+            heap.cached_region = region; // storage is already decommitted
+        } else {
+            pagemap::unregister(region as usize, SEGMENT_SIZE);
+            sys::munmap(region as *mut u8, SEGMENT_SIZE);
+        }
+    }
+}
+
 /// Pop the whole dirty list and reconcile every slab on it (lock held).
 fn drain_dirty(shard: &Shard, heap: &mut Heap) {
     let mut cursor = shard.dirty.swap(0, Ordering::Acquire);
@@ -109,28 +230,19 @@ fn drain_dirty(shard: &Shard, heap: &mut Heap) {
         // SAFETY: dirty entries are live slabs of this shard; lock held.
         unsafe {
             cursor = (*slab).dirty_next().load(Ordering::Acquire);
-            let blocks = (*slab).blocks();
-            let was_full = (*slab).slots().used == blocks;
-            let freed = (*slab).drain_remote();
-            if freed > 0 && was_full {
-                let class = (*slab).class.load(Ordering::Relaxed) as usize;
-                (*slab).slots().next = heap.bins[class];
-                heap.bins[class] = slab;
+            if (*slab).class.load(Ordering::Relaxed) == CLASS_NONE {
+                sys::trap(); // remote free raced an unbind: double free
+            }
+            let was_unlinked = (*slab).slots().summary == 0;
+            if (*slab).drain_remote() > 0 {
+                after_release(heap, slab, was_unlinked);
             }
         }
     }
 }
 
-/// Allocate `size` bytes (16-aligned, zeroed by the free-memory invariant:
-/// every free slot is zero). Returns null only when the kernel is out of
-/// memory.
-pub fn alloc(size: usize) -> *mut u8 {
-    let size = if size == 0 { 1 } else { size };
-    if size > SMALL_MAX {
-        return segment::huge_alloc(size);
-    }
-    let class = size_to_class(size);
-    let me = my_shard();
+/// Allocate `size` bytes in `class` from shard `me`. Lock held inside.
+fn alloc_class(class: usize, me: usize) -> *mut u8 {
     let slot_addr = locked(me, |shard, heap| {
         if shard.dirty.load(Ordering::Relaxed) != 0 {
             drain_dirty(shard, heap);
@@ -151,11 +263,12 @@ pub fn alloc(size: usize) -> *mut u8 {
         // SAFETY: slabs in a bin are live, bound and have a free slot.
         unsafe {
             let meta = &*slab;
+            let rng = placement_rng(heap);
             let slots = meta.slots();
-            let Some(slot) = slots.take_slot() else {
-                sys::trap(); // a full slab must never sit in a bin
+            let Some(slot) = slots.take_slot(rng) else {
+                sys::trap(); // bin invariant broken
             };
-            if slots.used == meta.blocks() {
+            if slots.summary == 0 {
                 heap.bins[class] = slots.next;
                 slots.next = core::ptr::null_mut();
             }
@@ -165,16 +278,53 @@ pub fn alloc(size: usize) -> *mut u8 {
     slot_addr as *mut u8
 }
 
-/// A slab not bound to a class, from the shard's free list or a new
-/// segment. Null when out of memory. Shard lock held.
+/// Allocate `size` bytes (16-aligned; zeroed by the free-memory invariant
+/// in hardened mode). Returns null only when the kernel is out of memory.
+pub fn alloc(size: usize) -> *mut u8 {
+    let size = if size == 0 { 1 } else { size };
+    if size > SMALL_MAX {
+        return segment::huge_alloc(size, MIN_ALIGN);
+    }
+    alloc_class(size_to_class(size), my_shard())
+}
+
+/// Aligned allocation: `align` must be a power of two; served from a
+/// power-of-two size class (slab bases are 64 KiB-aligned) or the huge
+/// path. Null on invalid alignment or OOM.
+pub fn alloc_aligned(align: usize, size: usize) -> *mut u8 {
+    if !align.is_power_of_two() {
+        return core::ptr::null_mut(); // EINVAL (TODO rt: errno)
+    }
+    if align <= MIN_ALIGN {
+        return alloc(size);
+    }
+    let size = if size == 0 { 1 } else { size };
+    if size <= SMALL_MAX && align <= SMALL_MAX {
+        let need = size.next_power_of_two().max(align);
+        if need <= SMALL_MAX {
+            // Power-of-two class sizes exist for every doubling; every slot
+            // of such a class is size-aligned within the 64 KiB slab.
+            return alloc_class(size_to_class(need), my_shard());
+        }
+    }
+    segment::huge_alloc(size, align)
+}
+
+/// A slab not bound to a class, from the shard's free list, the cached
+/// segment, or a new segment. Null when out of memory. Shard lock held.
 fn take_unbound_slab(heap: &mut Heap) -> *mut SlabMeta {
     if heap.free_slabs.is_null() {
-        let region = segment::new_slabbed();
-        if region.is_null() {
-            return core::ptr::null_mut();
-        }
+        let region = if !heap.cached_region.is_null() {
+            core::mem::replace(&mut heap.cached_region, core::ptr::null_mut())
+        } else {
+            let fresh = segment::new_slabbed();
+            if fresh.is_null() {
+                return core::ptr::null_mut();
+            }
+            fresh
+        };
         // Chain slabs 1..SLABS (0 is the metadata slab) onto the free list.
-        // SAFETY: fresh region owned by this shard; lock held.
+        // SAFETY: region owned by this shard; lock held.
         unsafe {
             for i in 1..segment::SLABS {
                 let s = &(*region).slabs[i];
@@ -213,7 +363,7 @@ pub fn free(p: *mut u8) {
 }
 
 /// Validate a small free and return (slab, slot, class size).
-fn validate_small(region: *mut Region, addr: usize) -> (*const SlabMeta, u32, usize) {
+fn validate_small(region: *mut Region, addr: usize) -> (*mut SlabMeta, u32, usize) {
     let base = region as usize;
     let offset = addr - base;
     let index = offset / SLAB_SIZE;
@@ -221,7 +371,7 @@ fn validate_small(region: *mut Region, addr: usize) -> (*const SlabMeta, u32, us
         sys::trap(); // inside the metadata slab
     }
     // SAFETY: index in 1..SLABS by construction (offset < SEGMENT_SIZE).
-    let meta = unsafe { &(*region).slabs[index] as *const SlabMeta };
+    let meta = unsafe { &(*region).slabs[index] as *const SlabMeta as *mut SlabMeta };
     // SAFETY: meta points into the live region header.
     let class = unsafe { (*meta).class.load(Ordering::Relaxed) };
     if class == CLASS_NONE {
@@ -248,14 +398,22 @@ fn free_small(region: *mut Region, addr: usize) {
             // SAFETY: owner shard lock held.
             unsafe {
                 let slots = (*meta).slots();
-                let was_full = slots.used == (*meta).blocks();
-                slots.release_slot(slot); // traps on double free
-                                          // Zero-on-free (SECURITY.md); keeps free memory zero.
-                core::ptr::write_bytes(addr as *mut u8, 0, size);
-                if was_full {
-                    let class = (*meta).class.load(Ordering::Relaxed) as usize;
-                    slots.next = heap.bins[class];
-                    heap.bins[class] = meta as *mut SlabMeta;
+                if HARDENED {
+                    slots.quarantine_insert(slot); // traps on double free
+                                                   // Zero-on-free (SECURITY.md); keeps free memory zero.
+                    core::ptr::write_bytes(addr as *mut u8, 0, size);
+                    let evict = heap.ring[heap.ring_pos];
+                    heap.ring[heap.ring_pos] = QEntry { slab: meta, slot };
+                    heap.ring_pos = (heap.ring_pos + 1) % RING;
+                    if !evict.slab.is_null() {
+                        let was_unlinked = (*evict.slab).slots().summary == 0;
+                        (*evict.slab).slots().quarantine_release(evict.slot);
+                        after_release(heap, evict.slab, was_unlinked);
+                    }
+                } else {
+                    let was_unlinked = slots.summary == 0;
+                    slots.release_slot(slot); // traps on double free
+                    after_release(heap, meta, was_unlinked);
                 }
             }
         });

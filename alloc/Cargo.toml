@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# SECURITY.md perf opt-in: disables quarantine, zero-on-free and randomized
+# placement. Never the default; calloc zeroes at allocation instead.
+insecure-perf = []
+
 [dependencies]
 steelc-sys = { path = "../sys" }
 

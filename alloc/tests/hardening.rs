@@ -56,6 +56,7 @@ fn interior_pointer_free_aborts() {
 }
 
 #[test]
+#[cfg_attr(feature = "insecure-perf", ignore = "zero-on-free disabled by feature")]
 fn zero_on_free_wipes_data() {
     // Freed contents must not survive into the next allocation of the slot.
     let p = malloc(128);

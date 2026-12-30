@@ -87,6 +87,18 @@ pub fn futex_wake(addr: &core::sync::atomic::AtomicU32, n: u32) -> isize {
     }
 }
 
+/// Raw mseal(2): seal a mapping against munmap/mprotect/mremap (Linux
+/// 6.10+). Returns 0 or -errno (-ENOSYS on older kernels; callers treat
+/// sealing as best-effort hardening).
+///
+/// # Safety
+/// Sealing is irreversible for the life of the mapping; the caller must
+/// never need to unmap or re-protect the range.
+#[inline]
+pub unsafe fn mseal(addr: *mut u8, len: usize) -> isize {
+    unsafe { arch::syscall3(arch::nr::MSEAL, addr as usize, len, 0) }
+}
+
 /// Raw mmap(2). Returns the address or -errno.
 ///
 /// # Safety

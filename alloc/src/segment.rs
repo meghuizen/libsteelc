@@ -7,7 +7,7 @@
 //!
 //! Concurrency domains per slab (docs/alloc-design.md):
 //! - **owner domain** (`Slots`, behind the owning shard's lock): free
-//!   bitmap + summary word, bin link, used count.
+//!   bitmap + summary word, quarantine bitmap, bin link, used count.
 //! - **remote domain** (`RemoteBlock`, lock-free, own cache line): the
 //!   remote-free bitmap any thread may set, a pending counter deciding
 //!   dirty-list enqueue, and the dirty-list link.
@@ -26,7 +26,8 @@ pub const SEGMENT_SIZE: usize = 1 << 21;
 pub const SLAB_SIZE: usize = 1 << 16;
 /// Slabs per segment, including the metadata slab.
 pub const SLABS: usize = SEGMENT_SIZE / SLAB_SIZE;
-const PAGE: usize = 4096;
+/// Page size (TODO phase 2: AT_PAGESZ).
+pub const PAGE: usize = 4096;
 
 /// `class` value marking a slab that currently serves no class.
 pub const CLASS_NONE: u32 = u32::MAX;
@@ -42,13 +43,20 @@ const BITMAP_WORDS: usize = SLAB_SIZE / MIN_ALIGN / 64;
 
 /// Owner-domain slot state. Bit set in `bitmap` = slot free; bit set in
 /// `summary` = that bitmap word has a free bit (find = two tzcnt steps).
+/// Bit set in `quarantine` = slot freed but held back from reuse
+/// (SECURITY.md quarantine; zeroed on entry, released FIFO by the shard).
 pub struct Slots {
     bitmap: [u64; BITMAP_WORDS],
-    summary: u64,
+    quarantine: [u64; BITMAP_WORDS],
+    /// Bit per bitmap word that has a free bit; `summary == 0` means no
+    /// free slot (the heap's bin invariant keys off this).
+    pub summary: u64,
     /// Intrusive link for heap bins / the free-slab list.
     pub next: *mut SlabMeta,
-    /// Allocated slot count (local view; drain reconciles remote frees).
+    /// Allocated slot count; quarantined slots still count as used.
     pub used: u32,
+    /// Slots currently in quarantine.
+    pub quarantined: u32,
 }
 
 /// Remote-domain fields, on their own cache line so remote frees never
@@ -64,8 +72,8 @@ struct RemoteBlock {
 #[repr(C)]
 pub struct SlabMeta {
     slots: UnsafeCell<Slots>,
-    /// Size class served, or `CLASS_NONE`. Written at bind (before any
-    /// pointer into the slab escapes), read lock-free by free paths.
+    /// Size class served, or `CLASS_NONE`. Written at bind/unbind (owner
+    /// lock), read lock-free by free paths.
     pub class: AtomicU32,
     /// Owning shard id, same write/read discipline as `class`.
     pub owner: AtomicU32,
@@ -79,11 +87,15 @@ pub struct SlabMeta {
 pub struct Region {
     /// `KIND_SLABBED` or `KIND_HUGE`.
     pub kind: u32,
-    _pad: u32,
-    /// Huge only: usable (page-rounded) size of the single allocation.
+    /// Slabbed: slabs currently bound to a class (owner lock; atomic only
+    /// to avoid an UnsafeCell here).
+    pub active: AtomicU32,
+    /// Huge only: usable size of the single allocation.
     pub huge_usable: usize,
     /// Huge only: total mapped length (for munmap).
     pub huge_map_len: usize,
+    /// Huge only: offset of user data from the region base.
+    pub huge_data_off: usize,
     /// Slabbed only: slab metadata, entry 0 unused (metadata slab).
     pub slabs: [SlabMeta; SLABS],
 }
@@ -91,19 +103,32 @@ pub struct Region {
 const _: () = assert!(core::mem::size_of::<Region>() <= SLAB_SIZE - PAGE);
 const _: () = assert!(BITMAP_WORDS <= 64); // summary is one word
 
-/// Offset of huge user data from the region base: header page(s) + guard.
+/// Default offset of huge user data from the region base: header page +
+/// guard page. Larger alignments move it (`Region::huge_data_off`).
 pub const HUGE_DATA_OFFSET: usize = 2 * PAGE;
 
 impl Slots {
-    /// Take the lowest free slot; `None` when full.
-    pub fn take_slot(&mut self) -> Option<u32> {
+    /// Take a free slot — the lowest, or a random one when `rng` is given
+    /// (randomized placement, SECURITY.md). `None` when full.
+    pub fn take_slot(&mut self, rng: Option<&mut u64>) -> Option<u32> {
         if self.summary == 0 {
             return None;
         }
-        let w = self.summary.trailing_zeros() as usize;
+        let (w, bit) = match rng {
+            None => {
+                let w = self.summary.trailing_zeros() as usize;
+                (w, self.bitmap[w].trailing_zeros())
+            }
+            Some(r) => {
+                let n = xorshift(r) % u64::from(self.summary.count_ones());
+                let w = nth_set_bit(self.summary, n) as usize;
+                let word = self.bitmap[w];
+                let n = xorshift(r) % u64::from(word.count_ones());
+                (w, nth_set_bit(word, n))
+            }
+        };
         let word = self.bitmap[w];
-        let bit = word.trailing_zeros();
-        let rest = word & (word - 1);
+        let rest = word & !(1 << bit);
         self.bitmap[w] = rest;
         if rest == 0 {
             self.summary &= !(1 << w);
@@ -112,7 +137,7 @@ impl Slots {
         Some(w as u32 * 64 + bit)
     }
 
-    /// Return `slot`; aborts on double free.
+    /// Return `slot` to the free bitmap; aborts on double free.
     pub fn release_slot(&mut self, slot: u32) {
         let (w, bit) = (slot as usize / 64, slot % 64);
         if self.bitmap[w] & (1 << bit) != 0 {
@@ -122,6 +147,44 @@ impl Slots {
         self.summary |= 1 << w;
         self.used -= 1;
     }
+
+    /// Move `slot` into quarantine; aborts when it is already free or
+    /// already quarantined (double free).
+    pub fn quarantine_insert(&mut self, slot: u32) {
+        let (w, bit) = (slot as usize / 64, slot % 64);
+        if (self.bitmap[w] | self.quarantine[w]) & (1 << bit) != 0 {
+            sys::trap(); // double free (free or quarantined)
+        }
+        self.quarantine[w] |= 1 << bit;
+        self.quarantined += 1;
+    }
+
+    /// Release `slot` from quarantine into the free bitmap.
+    pub fn quarantine_release(&mut self, slot: u32) {
+        let (w, bit) = (slot as usize / 64, slot % 64);
+        debug_assert!(self.quarantine[w] & (1 << bit) != 0);
+        self.quarantine[w] &= !(1 << bit);
+        self.quarantined -= 1;
+        self.release_slot(slot);
+    }
+}
+
+/// xorshift64 step (randomized placement; distribution-only).
+fn xorshift(state: &mut u64) -> u64 {
+    let mut x = *state;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    x
+}
+
+/// Index of the `n`-th (0-based) set bit of `word`; `n` < popcount.
+fn nth_set_bit(mut word: u64, n: u64) -> u32 {
+    for _ in 0..n {
+        word &= word - 1;
+    }
+    word.trailing_zeros()
 }
 
 impl SlabMeta {
@@ -135,28 +198,30 @@ impl SlabMeta {
         unsafe { &mut *self.slots.get() }
     }
 
-    /// Slot count for this slab's bound class.
-    pub fn blocks(&self) -> u32 {
-        (SLAB_SIZE / class_to_size(self.class.load(Ordering::Relaxed) as usize)) as u32
+    /// The region this slab belongs to.
+    pub fn region(&self) -> *mut Region {
+        (self as *const _ as usize & !(SEGMENT_SIZE - 1)) as *mut Region
     }
 
     /// Base address of this slab's storage.
     pub fn slab_base(&self) -> usize {
-        let seg = self as *const _ as usize & !(SEGMENT_SIZE - 1);
-        seg + self.index as usize * SLAB_SIZE
+        self.region() as usize + self.index as usize * SLAB_SIZE
     }
 
     /// Bind this (unused) slab to `class` for `owner`, marking every slot
     /// free. Owner lock held; no pointer into the slab has escaped yet.
     pub fn bind(&self, class: usize, owner: u32) {
         debug_assert!(class < NUM_CLASSES);
+        debug_assert!(self.remote.pending.load(Ordering::Relaxed) == 0);
         self.class.store(class as u32, Ordering::Relaxed);
         self.owner.store(owner, Ordering::Relaxed);
         let blocks = SLAB_SIZE / class_to_size(class);
         // SAFETY: lock held (bind is an owner-domain operation).
         let slots = unsafe { self.slots() };
         slots.used = 0;
+        slots.quarantined = 0;
         slots.summary = 0;
+        slots.quarantine = [0; BITMAP_WORDS];
         for (w, word) in slots.bitmap.iter_mut().enumerate() {
             let lo = w * 64;
             *word = if lo + 64 <= blocks {
@@ -170,6 +235,31 @@ impl SlabMeta {
                 slots.summary |= 1 << w;
             }
         }
+        // SAFETY: region header is live; owner lock covers `active`.
+        unsafe { (*self.region()).active.fetch_add(1, Ordering::Relaxed) };
+    }
+
+    /// Unbind a fully free slab (owner lock held): decommit its storage
+    /// (MADV_DONTNEED, so the kernel hands back zeroed pages — the
+    /// free-memory-is-zero invariant survives) and mark it unused.
+    /// Returns the region's remaining bound-slab count.
+    pub fn unbind(&self) -> u32 {
+        // SAFETY: lock held.
+        let slots = unsafe { self.slots() };
+        debug_assert!(slots.used == 0 && slots.quarantined == 0);
+        debug_assert!(self.remote.pending.load(Ordering::Relaxed) == 0);
+        debug_assert!(self.remote.dirty_next.load(Ordering::Relaxed) == NOT_QUEUED);
+        self.class.store(CLASS_NONE, Ordering::Relaxed);
+        // SAFETY: decommitting our own fully free slab storage.
+        unsafe {
+            sys::madvise(
+                self.slab_base() as *mut u8,
+                SLAB_SIZE,
+                sys::mman::MADV_DONTNEED,
+            )
+        };
+        // SAFETY: region header is live; owner lock covers `active`.
+        unsafe { (*self.region()).active.fetch_sub(1, Ordering::Relaxed) - 1 }
     }
 
     /// Record a cross-shard free of `slot` (lock-free; the block must
@@ -193,7 +283,8 @@ impl SlabMeta {
     /// Reconcile remote frees into the owner bitmap (owner lock held).
     /// Resets the dirty link first so a concurrent new remote free can
     /// re-enqueue safely. Aborts when a remotely freed slot was already
-    /// free locally (cross-domain double free). Returns freed slot count.
+    /// free or quarantined locally (cross-domain double free). Returns
+    /// freed slot count.
     pub fn drain_remote(&self) -> u32 {
         self.remote.dirty_next.store(NOT_QUEUED, Ordering::Release);
         self.remote.pending.swap(0, Ordering::Acquire);
@@ -205,7 +296,7 @@ impl SlabMeta {
             if bits == 0 {
                 continue;
             }
-            if slots.bitmap[w] & bits != 0 {
+            if (slots.bitmap[w] | slots.quarantine[w]) & bits != 0 {
                 sys::trap(); // slot freed both locally and remotely
             }
             slots.bitmap[w] |= bits;
@@ -252,8 +343,8 @@ fn map_aligned(len: usize) -> usize {
 }
 
 /// Make a PROT_NONE guard of one page at `addr`. Aborts on failure: a
-/// missing guard silently weakens hardening. TODO phase 3: prefer
-/// MADV_GUARD_INSTALL (Linux 6.13+) and fall back to mprotect.
+/// missing guard silently weakens hardening. TODO phase 3 follow-up:
+/// prefer MADV_GUARD_INSTALL (Linux 6.13+) and fall back to mprotect.
 fn guard(addr: usize) {
     // SAFETY: `addr` is a page we own and deliberately seal off.
     if unsafe { sys::mprotect(addr as *mut u8, PAGE, sys::mman::PROT_NONE) } != 0 {
@@ -285,11 +376,20 @@ pub fn new_slabbed() -> *mut Region {
     region
 }
 
-/// Allocate `size` bytes as a dedicated huge region. Returns the user
-/// pointer or null.
-pub fn huge_alloc(size: usize) -> *mut u8 {
+/// Allocate `size` bytes as a dedicated huge region, with user data aligned
+/// to `align` (a power of two up to SEGMENT_SIZE; pass MIN_ALIGN when the
+/// caller has no requirement). Returns the user pointer or null.
+pub fn huge_alloc(size: usize, align: usize) -> *mut u8 {
+    if align > SEGMENT_SIZE {
+        return core::ptr::null_mut(); // TODO phase 4: over-aligned huge
+    }
     let usable = (size + PAGE - 1) & !(PAGE - 1);
-    let Some(map_len) = HUGE_DATA_OFFSET
+    let data_off = if align > HUGE_DATA_OFFSET {
+        align // base is SEGMENT_SIZE-aligned, so base+align is align-aligned
+    } else {
+        HUGE_DATA_OFFSET
+    };
+    let Some(map_len) = data_off
         .checked_add(usable)
         .and_then(|l| l.checked_add(PAGE))
     else {
@@ -305,21 +405,22 @@ pub fn huge_alloc(size: usize) -> *mut u8 {
         (*region).kind = KIND_HUGE;
         (*region).huge_usable = usable;
         (*region).huge_map_len = map_len;
+        (*region).huge_data_off = data_off;
     }
-    guard(base + PAGE); // between header and data
-    guard(base + HUGE_DATA_OFFSET + usable); // after data
+    guard(base + data_off - PAGE); // between header and data
+    guard(base + data_off + usable); // after data
     crate::pagemap::register(base, map_len, base);
-    (base + HUGE_DATA_OFFSET) as *mut u8
+    (base + data_off) as *mut u8
 }
 
 /// Free a huge region; `p` must be the exact user pointer. Aborts otherwise.
 pub fn huge_free(region: *mut Region, p: *mut u8) {
     let base = region as usize;
-    if p as usize != base + HUGE_DATA_OFFSET {
-        sys::trap(); // interior or forged pointer
-    }
     // SAFETY: region fields were set at creation; unmapping our own region.
     unsafe {
+        if p as usize != base + (*region).huge_data_off {
+            sys::trap(); // interior or forged pointer
+        }
         let map_len = (*region).huge_map_len;
         crate::pagemap::unregister(base, map_len);
         sys::munmap(base as *mut u8, map_len);

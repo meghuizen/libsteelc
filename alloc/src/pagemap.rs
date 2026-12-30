@@ -47,7 +47,15 @@ pub fn register(base: usize, len: usize, header: usize) {
         if l2 == 0 {
             let fresh = new_l2_table();
             match L1[i1].compare_exchange(0, fresh, Ordering::AcqRel, Ordering::Acquire) {
-                Ok(_) => l2 = fresh,
+                Ok(_) => {
+                    // Sealed metadata (SECURITY.md): a published L2 table is
+                    // never unmapped or re-protected, so seal it against
+                    // munmap/mprotect/mremap. Best-effort: older kernels
+                    // return -ENOSYS.
+                    // SAFETY: fresh is a live mapping we own forever.
+                    unsafe { steelc_sys::mseal(fresh as *mut u8, L2_BYTES) };
+                    l2 = fresh;
+                }
                 Err(winner) => {
                     // SAFETY: `fresh` is ours, empty and unpublished.
                     unsafe { steelc_sys::munmap(fresh as *mut u8, L2_BYTES) };

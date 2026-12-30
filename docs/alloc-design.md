@@ -97,7 +97,9 @@ never the default.
 
 ## Memory return (requirement 3: small containers)
 
-- Fully free slabs beyond a small per-heap watermark: `madvise(MADV_FREE)`.
+- Fully free slabs beyond a small per-heap watermark are decommitted with
+  `MADV_DONTNEED` — not `MADV_FREE`, whose pages can return with stale data
+  and would break the free-memory-is-zero invariant on rebind.
 - Fully free segments after hysteresis: first into a small **segment cache**
   (decommitted with `MADV_DONTNEED`: VA kept, kernel re-zeroes on next
   touch, so the free-memory-is-zero invariant survives reuse and mmap/munmap

@@ -142,10 +142,12 @@ fn remote_free_reuse_cycles() {
             let p = malloc(256);
             assert!(!p.is_null());
             unsafe {
-                assert!(
-                    std::slice::from_raw_parts(p, 256).iter().all(|&b| b == 0),
-                    "reused slot not re-zeroed"
-                );
+                if cfg!(not(feature = "insecure-perf")) {
+                    assert!(
+                        std::slice::from_raw_parts(p, 256).iter().all(|&b| b == 0),
+                        "reused slot not re-zeroed"
+                    );
+                }
                 std::ptr::write_bytes(p, 0x5A, 256);
             }
             to_b.send(p as usize).unwrap();

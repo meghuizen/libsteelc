@@ -101,12 +101,14 @@ fn allocator_vs_shadow_map() {
             assert!(usable >= size);
             let fill = (step % 251 + 1) as u8;
             unsafe {
-                assert!(
-                    std::slice::from_raw_parts(p, usable)
-                        .iter()
-                        .all(|&b| b == 0),
-                    "fresh allocation not zero"
-                );
+                if cfg!(not(feature = "insecure-perf")) {
+                    assert!(
+                        std::slice::from_raw_parts(p, usable)
+                            .iter()
+                            .all(|&b| b == 0),
+                        "fresh allocation not zero"
+                    );
+                }
                 std::ptr::write_bytes(p, fill, size);
             }
             shadow.on_alloc(p as usize, size, MIN_ALIGN, fill);

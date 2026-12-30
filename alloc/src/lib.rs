@@ -3,18 +3,16 @@
 //! abort, randomization, quarantine; zero-on-free for small classes).
 //! Design: docs/alloc-design.md.
 //!
-//! Invariant relied on throughout: **free memory is zero** — fresh mappings
-//! come zeroed from the kernel, zero-on-free keeps slots zeroed, huge
-//! regions are unmapped whole. `calloc` is therefore overflow-check +
-//! `malloc`.
+//! Invariant relied on throughout (hardened mode): **free memory is zero**
+//! — fresh mappings come zeroed from the kernel, zero-on-free keeps slots
+//! zeroed, decommit (MADV_DONTNEED) re-zeroes, huge regions are unmapped
+//! whole. `calloc` is therefore overflow-check + `malloc`. Under the
+//! `insecure-perf` opt-in (SECURITY.md) calloc zeroes at allocation.
 //!
-//! Stage 2: sharded heaps keyed by the architecture thread pointer
-//! (interim per docs/rt-design.md), lock-free cross-shard frees via
-//! per-slab remote bitmaps + dirty lists, futex-parked locks. TODO rt
-//! phase B: key the shard from the TCB slot (or rseq cpu_id), heap
-//! abandonment on thread exit, fork quiescence, errno on OOM. TODO phase
-//! 3: quarantine, randomized placement, decommit watermarks, sealed
-//! metadata, runtime page size.
+//! Stage 3: alignment family, quarantine, randomized placement, slab
+//! decommit + per-shard segment cache, sealed pagemap tables. TODO rt
+//! phase B: TCB shard key, heap abandonment, fork quiescence, errno. TODO
+//! phase 3 follow-ups: MADV_GUARD_INSTALL, MTE tier, runtime page size.
 #![no_std]
 
 mod classes;
@@ -37,12 +35,17 @@ pub fn free(p: *mut u8) {
     heap::free(p);
 }
 
-/// C `calloc`: overflow-checked `n * size`; memory is zero by invariant.
+/// C `calloc`: overflow-checked `n * size`; memory is zero by invariant
+/// (hardened) or zeroed here (`insecure-perf`).
 pub fn calloc(n: usize, size: usize) -> *mut u8 {
     let Some(total) = n.checked_mul(size) else {
-        return core::ptr::null_mut(); // TODO phase 2: errno = ENOMEM
+        return core::ptr::null_mut(); // TODO rt: errno = ENOMEM
     };
     let p = heap::alloc(total);
+    if cfg!(feature = "insecure-perf") && !p.is_null() {
+        // SAFETY: fresh allocation of at least `total` bytes.
+        unsafe { core::ptr::write_bytes(p, 0, total) };
+    }
     debug_assert!(
         p.is_null()
             // SAFETY: fresh allocation of at least `total` bytes.
@@ -57,6 +60,40 @@ pub fn calloc(n: usize, size: usize) -> *mut u8 {
 /// original untouched and returns null.
 pub fn realloc(p: *mut u8, size: usize) -> *mut u8 {
     heap::realloc(p, size)
+}
+
+/// `reallocarray`: overflow-checked `realloc(p, n * size)` (musl/POSIX).
+pub fn reallocarray(p: *mut u8, n: usize, size: usize) -> *mut u8 {
+    match n.checked_mul(size) {
+        Some(total) => heap::realloc(p, total),
+        None => core::ptr::null_mut(), // TODO rt: errno = ENOMEM
+    }
+}
+
+/// C11 `aligned_alloc` / legacy `memalign`: `align` must be a power of
+/// two. Null on invalid alignment or OOM.
+pub fn aligned_alloc(align: usize, size: usize) -> *mut u8 {
+    heap::alloc_aligned(align, size)
+}
+
+/// POSIX `posix_memalign`: returns `(0, ptr)` on success or an errno value
+/// (EINVAL 22, ENOMEM 12) with a null pointer; never touches errno itself.
+pub fn posix_memalign(align: usize, size: usize) -> (i32, *mut u8) {
+    if !align.is_power_of_two() || !align.is_multiple_of(core::mem::size_of::<usize>()) {
+        return (22, core::ptr::null_mut()); // EINVAL
+    }
+    let p = heap::alloc_aligned(align, size);
+    if p.is_null() {
+        (12, core::ptr::null_mut()) // ENOMEM
+    } else {
+        (0, p)
+    }
+}
+
+/// `valloc`: page-aligned allocation (musl keeps it; page size per
+/// docs/rt-design.md is 4 KiB until rt provides AT_PAGESZ).
+pub fn valloc(size: usize) -> *mut u8 {
+    heap::alloc_aligned(4096, size)
 }
 
 /// `malloc_usable_size`: the full size of the class or huge region backing

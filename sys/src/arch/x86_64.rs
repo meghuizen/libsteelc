@@ -13,6 +13,8 @@ pub mod nr {
     pub const MADVISE: usize = 28;
     /// getrandom(2)
     pub const GETRANDOM: usize = 318;
+    /// mseal(2), Linux 6.10+
+    pub const MSEAL: usize = 462;
     /// futex(2)
     pub const FUTEX: usize = 202;
 }
