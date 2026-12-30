@@ -1,0 +1,105 @@
+//! riscv64 syscall ABI: nr in a7, args in a0..a5, return in a0 (`ecall`).
+
+/// Syscall numbers (asm-generic/unistd.h, same table as aarch64).
+pub mod nr {
+    /// munmap(2)
+    pub const MUNMAP: usize = 215;
+    /// mmap(2)
+    pub const MMAP: usize = 222;
+    /// mprotect(2)
+    pub const MPROTECT: usize = 226;
+    /// madvise(2)
+    pub const MADVISE: usize = 233;
+    /// getrandom(2)
+    pub const GETRANDOM: usize = 278;
+    /// futex(2)
+    pub const FUTEX: usize = 98;
+}
+
+/// Immediate process-fatal trap (SIGILL): the hardening abort primitive.
+#[inline]
+pub fn trap() -> ! {
+    unsafe { core::arch::asm!("unimp", options(noreturn, nomem, nostack)) }
+}
+
+/// The architecture thread pointer (`tp`/x4). Used by the allocator as its
+/// interim shard key (docs/rt-design.md).
+#[inline]
+pub fn thread_ptr() -> usize {
+    let tp;
+    // SAFETY: reading the tp register has no side effects.
+    unsafe {
+        core::arch::asm!("mv {0}, tp", out(reg) tp, options(nostack, nomem, preserves_flags));
+    }
+    tp
+}
+
+/// Two-argument raw syscall.
+///
+/// # Safety
+/// The caller upholds the contract of the specific syscall.
+#[inline]
+pub unsafe fn syscall2(nr: usize, a0: usize, a1: usize) -> isize {
+    let ret;
+    unsafe {
+        core::arch::asm!(
+            "ecall",
+            inlateout("a0") a0 => ret,
+            in("a1") a1,
+            in("a7") nr,
+            options(nostack),
+        );
+    }
+    ret
+}
+
+/// Three-argument raw syscall.
+///
+/// # Safety
+/// The caller upholds the contract of the specific syscall.
+#[inline]
+pub unsafe fn syscall3(nr: usize, a0: usize, a1: usize, a2: usize) -> isize {
+    let ret;
+    unsafe {
+        core::arch::asm!(
+            "ecall",
+            inlateout("a0") a0 => ret,
+            in("a1") a1,
+            in("a2") a2,
+            in("a7") nr,
+            options(nostack),
+        );
+    }
+    ret
+}
+
+/// Six-argument raw syscall.
+///
+/// # Safety
+/// The caller upholds the contract of the specific syscall.
+#[inline]
+pub unsafe fn syscall6(
+    nr: usize,
+    a0: usize,
+    a1: usize,
+    a2: usize,
+    a3: usize,
+    a4: usize,
+    a5: usize,
+) -> isize {
+    let ret;
+    unsafe {
+        core::arch::asm!(
+            "ecall",
+            inlateout("a0") a0 => ret,
+            in("a1") a1,
+            in("a2") a2,
+            in("a3") a3,
+            in("a4") a4,
+            in("a5") a5,
+            in("a7") nr,
+            options(nostack),
+        );
+    }
+    ret
+}

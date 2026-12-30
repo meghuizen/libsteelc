@@ -13,6 +13,21 @@ pub mod nr {
     pub const MADVISE: usize = 28;
     /// getrandom(2)
     pub const GETRANDOM: usize = 318;
+    /// futex(2)
+    pub const FUTEX: usize = 202;
+}
+
+/// The architecture thread pointer's user-visible identity: on x86-64 the
+/// TCB self-pointer at `%fs:0` (an ABI constant under musl, glibc and our
+/// own rt). Used by the allocator as its interim shard key (docs/rt-design).
+#[inline]
+pub fn thread_ptr() -> usize {
+    let tp;
+    // SAFETY: %fs:0 holds the TCB self-pointer on every x86-64 Linux libc.
+    unsafe {
+        core::arch::asm!("mov {0}, fs:[0]", out(reg) tp, options(nostack, readonly, preserves_flags));
+    }
+    tp
 }
 
 /// Immediate process-fatal trap (SIGILL): the hardening abort primitive.

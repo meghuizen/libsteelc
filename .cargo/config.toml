@@ -7,6 +7,9 @@ runner = "qemu-aarch64"
 linker = "rust-lld"
 [target.riscv64gc-unknown-linux-musl]
 runner = "qemu-riscv64"
+linker = "rust-lld"
+# This target defaults to dynamic musl; static needs no cross-gcc/sysroot.
+rustflags = ["-C", "target-feature=+crt-static"]
 [target.s390x-unknown-linux-gnu]
 runner = "qemu-s390x"
 [target.powerpc64le-unknown-linux-musl]

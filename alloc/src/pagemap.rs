@@ -35,31 +35,44 @@ pub fn lookup(addr: usize) -> usize {
 }
 
 /// Register `header` for every 2 MiB key covered by `[base, base+len)`.
-/// Called under the heap lock. Aborts the process if the kernel cannot map
-/// a 128 KiB L2 table (allocator metadata must never silently degrade).
+/// Safe to call concurrently for disjoint regions: an L2 table is installed
+/// with a CAS, the loser unmaps its candidate and uses the winner's. Aborts
+/// the process if the kernel cannot map a 128 KiB L2 table (allocator
+/// metadata must never silently degrade).
 pub fn register(base: usize, len: usize, header: usize) {
     let mut addr = base;
     while addr < base + len {
         let (i1, i2) = split(addr);
         let mut l2 = L1[i1].load(Ordering::Acquire);
         if l2 == 0 {
-            l2 = new_l2_table();
-            L1[i1].store(l2, Ordering::Release);
+            let fresh = new_l2_table();
+            match L1[i1].compare_exchange(0, fresh, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => l2 = fresh,
+                Err(winner) => {
+                    // SAFETY: `fresh` is ours, empty and unpublished.
+                    unsafe { steelc_sys::munmap(fresh as *mut u8, L2_BYTES) };
+                    l2 = winner;
+                }
+            }
         }
-        // SAFETY: l2 points to a live L2 table.
+        // SAFETY: l2 points to a live L2 table (never unmapped once won).
         unsafe { (*(l2 as *const [AtomicUsize; L2_LEN]))[i2].store(header, Ordering::Release) };
         addr += 1 << REGION_SHIFT;
     }
 }
 
-/// Remove the keys of `[base, base+len)`. Called under the heap lock.
+/// Remove the keys of `[base, base+len)`; same concurrency contract as
+/// `register` (the caller owns the region, so its keys race with nobody).
 pub fn unregister(base: usize, len: usize) {
     register(base, len, 0);
 }
 
+/// Byte size of one L2 table.
+const L2_BYTES: usize = L2_LEN * core::mem::size_of::<AtomicUsize>();
+
 fn new_l2_table() -> usize {
     use steelc_sys as sys;
-    let len = L2_LEN * core::mem::size_of::<AtomicUsize>();
+    let len = L2_BYTES;
     // SAFETY: fresh anonymous mapping, zero-initialized by the kernel.
     let ret = unsafe {
         sys::mmap(

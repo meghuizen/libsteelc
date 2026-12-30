@@ -3,12 +3,17 @@
 #![no_std]
 
 /// Per-architecture syscall primitives and numbers.
-/// TODO phase 2: tier B/C architectures (riscv64, ppc64le, s390x, ...).
+/// TODO phase 2: remaining tier B/C architectures (ppc64le, s390x, ...).
 pub mod arch {
     #[cfg(target_arch = "aarch64")]
     mod aarch64;
     #[cfg(target_arch = "aarch64")]
     pub use aarch64::*;
+
+    #[cfg(target_arch = "riscv64")]
+    mod riscv64;
+    #[cfg(target_arch = "riscv64")]
+    pub use riscv64::*;
 
     #[cfg(target_arch = "x86_64")]
     mod x86_64;
@@ -38,7 +43,49 @@ pub mod mman {
     pub const MADV_FREE: usize = 8;
 }
 
-pub use arch::trap;
+pub use arch::{thread_ptr, trap};
+
+/// futex(2) operations (private: never shared across processes).
+pub mod futex {
+    /// FUTEX_WAIT (0) | FUTEX_PRIVATE_FLAG (128)
+    pub const WAIT_PRIVATE: usize = 128;
+    /// FUTEX_WAKE | FUTEX_PRIVATE_FLAG
+    pub const WAKE_PRIVATE: usize = 1 | 128;
+}
+
+/// futex(2) FUTEX_WAIT_PRIVATE: sleep while `*addr == expected`, no timeout.
+/// Returns 0 or -errno (-EAGAIN when the value already changed).
+pub fn futex_wait(addr: &core::sync::atomic::AtomicU32, expected: u32) -> isize {
+    // SAFETY: addr is a live, aligned u32; null timeout blocks indefinitely.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FUTEX,
+            addr as *const _ as usize,
+            futex::WAIT_PRIVATE,
+            expected as usize,
+            0,
+            0,
+            0,
+        )
+    }
+}
+
+/// futex(2) FUTEX_WAKE_PRIVATE: wake up to `n` waiters. Returns woken count
+/// or -errno.
+pub fn futex_wake(addr: &core::sync::atomic::AtomicU32, n: u32) -> isize {
+    // SAFETY: addr is a live, aligned u32.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FUTEX,
+            addr as *const _ as usize,
+            futex::WAKE_PRIVATE,
+            n as usize,
+            0,
+            0,
+            0,
+        )
+    }
+}
 
 /// Raw mmap(2). Returns the address or -errno.
 ///

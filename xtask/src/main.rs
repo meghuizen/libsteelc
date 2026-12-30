@@ -82,17 +82,30 @@ fn test(rest: &[String]) -> i32 {
         c
     });
     if code == 0 && !fast {
-        // Multi-arch kernel tests: same property tests, different runner (qemu-user).
-        for target in ["aarch64-unknown-linux-musl"] {
-            eprintln!("== kernels on {target} via qemu-user (runner in .cargo/config.toml)");
+        // Multi-arch matrix: same tests, different runner (qemu-user, see
+        // .cargo/config.toml). The host run above already covers glibc
+        // (x86-64-gnu); the musl targets below run against real musl.
+        // Crates with arch-specific code or concurrency join the matrix.
+        for target in ["aarch64-unknown-linux-musl", "riscv64gc-unknown-linux-musl"] {
+            eprintln!("== sys+alloc+simdstr on {target} via qemu-user");
             let mut c = Command::new("cargo");
-            c.args(["test", "-p", "steelc-simdstr", "--target", target]);
+            c.args([
+                "test",
+                "-p",
+                "steelc-sys",
+                "-p",
+                "steelc-alloc",
+                "-p",
+                "steelc-simdstr",
+                "--target",
+                target,
+            ]);
             code = run(target, c);
             if code != 0 {
                 break;
             }
         }
-        eprintln!("(libc-test + glibc subset: see tests/, wired up in phase 1)");
+        eprintln!("(libc-test + glibc subset need the dist sysroot: see tests/, phase 1)");
     }
     code
 }

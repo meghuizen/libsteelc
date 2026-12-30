@@ -4,8 +4,20 @@
 //! metadata lives at the region head, separated from user data by a
 //! PROT_NONE guard page: an overflow out of user data faults before it can
 //! reach allocator state or the next region's data.
+//!
+//! Concurrency domains per slab (docs/alloc-design.md):
+//! - **owner domain** (`Slots`, behind the owning shard's lock): free
+//!   bitmap + summary word, bin link, used count.
+//! - **remote domain** (`RemoteBlock`, lock-free, own cache line): the
+//!   remote-free bitmap any thread may set, a pending counter deciding
+//!   dirty-list enqueue, and the dirty-list link.
+//!
+//! TODO phase 2 (rt): page size from AT_PAGESZ instead of the 4 KiB const
+//! (docs/rt-design.md, stacks and hardware sizes).
 
-use crate::classes::{class_to_size, NUM_CLASSES};
+use crate::classes::{class_to_size, MIN_ALIGN, NUM_CLASSES};
+use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use steelc_sys as sys;
 
 /// Region/segment size and alignment: 2 MiB.
@@ -22,26 +34,44 @@ pub const CLASS_NONE: u32 = u32::MAX;
 pub const KIND_SLABBED: u32 = 1;
 /// Dedicated-mmap allocation above `SMALL_MAX`.
 pub const KIND_HUGE: u32 = 2;
+/// `dirty_next` value meaning "not queued on any dirty list".
+pub const NOT_QUEUED: usize = usize::MAX;
 
 /// Bitmap words per slab: 64 KiB / 16 B minimum blocks = 4096 bits.
-const BITMAP_WORDS: usize = SLAB_SIZE / crate::classes::MIN_ALIGN / 64;
+const BITMAP_WORDS: usize = SLAB_SIZE / MIN_ALIGN / 64;
 
-/// Out-of-band state of one slab. Bit set in `bitmap` = slot free.
+/// Owner-domain slot state. Bit set in `bitmap` = slot free; bit set in
+/// `summary` = that bitmap word has a free bit (find = two tzcnt steps).
+pub struct Slots {
+    bitmap: [u64; BITMAP_WORDS],
+    summary: u64,
+    /// Intrusive link for heap bins / the free-slab list.
+    pub next: *mut SlabMeta,
+    /// Allocated slot count (local view; drain reconciles remote frees).
+    pub used: u32,
+}
+
+/// Remote-domain fields, on their own cache line so remote frees never
+/// false-share with the owner's fast path.
+#[repr(C, align(128))]
+struct RemoteBlock {
+    bits: [AtomicU64; BITMAP_WORDS],
+    pending: AtomicU32,
+    dirty_next: AtomicUsize,
+}
+
+/// Out-of-band state of one slab.
 #[repr(C)]
 pub struct SlabMeta {
-    bitmap: [u64; BITMAP_WORDS],
-    /// Intrusive link for heap bins / the free-slab list (heap lock).
-    pub next: *mut SlabMeta,
-    /// Reserved for stage 2: remote-free stack head (docs/alloc-design.md).
-    _remote: usize,
-    /// Allocated slot count.
-    pub used: u32,
-    /// Size class served, or `CLASS_NONE`.
-    pub class: u32,
-    /// This slab's index within its segment (1..SLABS).
+    slots: UnsafeCell<Slots>,
+    /// Size class served, or `CLASS_NONE`. Written at bind (before any
+    /// pointer into the slab escapes), read lock-free by free paths.
+    pub class: AtomicU32,
+    /// Owning shard id, same write/read discipline as `class`.
+    pub owner: AtomicU32,
+    /// This slab's index within its segment; set once at segment creation.
     index: u32,
-    /// First bitmap word that may contain a free bit.
-    hint: u32,
+    remote: RemoteBlock,
 }
 
 /// Region header, always at the 2 MiB-aligned base.
@@ -59,57 +89,27 @@ pub struct Region {
 }
 
 const _: () = assert!(core::mem::size_of::<Region>() <= SLAB_SIZE - PAGE);
+const _: () = assert!(BITMAP_WORDS <= 64); // summary is one word
 
 /// Offset of huge user data from the region base: header page(s) + guard.
 pub const HUGE_DATA_OFFSET: usize = 2 * PAGE;
 
-impl SlabMeta {
-    /// Slot count for this slab's class.
-    pub fn blocks(&self) -> u32 {
-        (SLAB_SIZE / class_to_size(self.class as usize)) as u32
-    }
-
-    /// Base address of this slab's storage.
-    pub fn slab_base(&self) -> usize {
-        let seg = self as *const _ as usize & !(SEGMENT_SIZE - 1);
-        seg + self.index as usize * SLAB_SIZE
-    }
-
-    /// Bind this (unused) slab to `class`, marking every slot free.
-    pub fn bind(&mut self, class: usize) {
-        debug_assert!(self.class == CLASS_NONE && self.used == 0 && class < NUM_CLASSES);
-        self.class = class as u32;
-        self.used = 0;
-        self.hint = 0;
-        let blocks = self.blocks() as usize;
-        for (w, word) in self.bitmap.iter_mut().enumerate() {
-            let lo = w * 64;
-            *word = if lo + 64 <= blocks {
-                u64::MAX
-            } else if lo < blocks {
-                (1u64 << (blocks - lo)) - 1
-            } else {
-                0
-            };
-        }
-    }
-
+impl Slots {
     /// Take the lowest free slot; `None` when full.
     pub fn take_slot(&mut self) -> Option<u32> {
-        let words = self.bitmap.len();
-        let mut w = self.hint as usize;
-        while w < words {
-            let word = self.bitmap[w];
-            if word != 0 {
-                let bit = word.trailing_zeros();
-                self.bitmap[w] = word & (word - 1);
-                self.hint = w as u32;
-                self.used += 1;
-                return Some(w as u32 * 64 + bit);
-            }
-            w += 1;
+        if self.summary == 0 {
+            return None;
         }
-        None
+        let w = self.summary.trailing_zeros() as usize;
+        let word = self.bitmap[w];
+        let bit = word.trailing_zeros();
+        let rest = word & (word - 1);
+        self.bitmap[w] = rest;
+        if rest == 0 {
+            self.summary &= !(1 << w);
+        }
+        self.used += 1;
+        Some(w as u32 * 64 + bit)
     }
 
     /// Return `slot`; aborts on double free.
@@ -119,10 +119,101 @@ impl SlabMeta {
             sys::trap(); // double free
         }
         self.bitmap[w] |= 1 << bit;
+        self.summary |= 1 << w;
         self.used -= 1;
-        if (w as u32) < self.hint {
-            self.hint = w as u32;
+    }
+}
+
+impl SlabMeta {
+    /// Owner-domain state.
+    ///
+    /// # Safety
+    /// The caller holds the owning shard's lock.
+    #[allow(clippy::mut_from_ref)]
+    pub unsafe fn slots(&self) -> &mut Slots {
+        // SAFETY: the shard lock serializes all owner-domain access.
+        unsafe { &mut *self.slots.get() }
+    }
+
+    /// Slot count for this slab's bound class.
+    pub fn blocks(&self) -> u32 {
+        (SLAB_SIZE / class_to_size(self.class.load(Ordering::Relaxed) as usize)) as u32
+    }
+
+    /// Base address of this slab's storage.
+    pub fn slab_base(&self) -> usize {
+        let seg = self as *const _ as usize & !(SEGMENT_SIZE - 1);
+        seg + self.index as usize * SLAB_SIZE
+    }
+
+    /// Bind this (unused) slab to `class` for `owner`, marking every slot
+    /// free. Owner lock held; no pointer into the slab has escaped yet.
+    pub fn bind(&self, class: usize, owner: u32) {
+        debug_assert!(class < NUM_CLASSES);
+        self.class.store(class as u32, Ordering::Relaxed);
+        self.owner.store(owner, Ordering::Relaxed);
+        let blocks = SLAB_SIZE / class_to_size(class);
+        // SAFETY: lock held (bind is an owner-domain operation).
+        let slots = unsafe { self.slots() };
+        slots.used = 0;
+        slots.summary = 0;
+        for (w, word) in slots.bitmap.iter_mut().enumerate() {
+            let lo = w * 64;
+            *word = if lo + 64 <= blocks {
+                u64::MAX
+            } else if lo < blocks {
+                (1u64 << (blocks - lo)) - 1
+            } else {
+                0
+            };
+            if *word != 0 {
+                slots.summary |= 1 << w;
+            }
         }
+    }
+
+    /// Record a cross-shard free of `slot` (lock-free; the block must
+    /// already be zeroed by the caller). Aborts on a remote double free.
+    /// Returns true when this slab must be enqueued on the owner's dirty
+    /// list (pending went 0 -> 1).
+    pub fn remote_free(&self, slot: u32) -> bool {
+        let (w, bit) = (slot as usize / 64, slot % 64);
+        let prev = self.remote.bits[w].fetch_or(1 << bit, Ordering::Release);
+        if prev & (1 << bit) != 0 {
+            sys::trap(); // remote double free
+        }
+        self.remote.pending.fetch_add(1, Ordering::AcqRel) == 0
+    }
+
+    /// Dirty-list link for the owner shard's Treiber stack.
+    pub fn dirty_next(&self) -> &AtomicUsize {
+        &self.remote.dirty_next
+    }
+
+    /// Reconcile remote frees into the owner bitmap (owner lock held).
+    /// Resets the dirty link first so a concurrent new remote free can
+    /// re-enqueue safely. Aborts when a remotely freed slot was already
+    /// free locally (cross-domain double free). Returns freed slot count.
+    pub fn drain_remote(&self) -> u32 {
+        self.remote.dirty_next.store(NOT_QUEUED, Ordering::Release);
+        self.remote.pending.swap(0, Ordering::Acquire);
+        // SAFETY: lock held (drain is an owner-domain operation).
+        let slots = unsafe { self.slots() };
+        let mut freed = 0;
+        for (w, remote_word) in self.remote.bits.iter().enumerate() {
+            let bits = remote_word.swap(0, Ordering::Acquire);
+            if bits == 0 {
+                continue;
+            }
+            if slots.bitmap[w] & bits != 0 {
+                sys::trap(); // slot freed both locally and remotely
+            }
+            slots.bitmap[w] |= bits;
+            slots.summary |= 1 << w;
+            freed += bits.count_ones();
+        }
+        slots.used -= freed;
+        freed
     }
 }
 
@@ -161,7 +252,8 @@ fn map_aligned(len: usize) -> usize {
 }
 
 /// Make a PROT_NONE guard of one page at `addr`. Aborts on failure: a
-/// missing guard silently weakens hardening.
+/// missing guard silently weakens hardening. TODO phase 3: prefer
+/// MADV_GUARD_INSTALL (Linux 6.13+) and fall back to mprotect.
 fn guard(addr: usize) {
     // SAFETY: `addr` is a page we own and deliberately seal off.
     if unsafe { sys::mprotect(addr as *mut u8, PAGE, sys::mman::PROT_NONE) } != 0 {
@@ -177,13 +269,15 @@ pub fn new_slabbed() -> *mut Region {
         return core::ptr::null_mut();
     }
     let region = base as *mut Region;
-    // SAFETY: fresh zeroed mapping, large enough per the const assert.
+    // SAFETY: fresh zeroed mapping, large enough per the const assert; no
+    // other thread can reach it before pagemap registration below.
     unsafe {
         (*region).kind = KIND_SLABBED;
         for i in 0..SLABS {
             let s = &mut (*region).slabs[i];
-            s.class = CLASS_NONE;
+            s.class = AtomicU32::new(CLASS_NONE);
             s.index = i as u32;
+            s.remote.dirty_next = AtomicUsize::new(NOT_QUEUED);
         }
     }
     guard(base + SLAB_SIZE - PAGE);

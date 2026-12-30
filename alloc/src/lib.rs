@@ -8,9 +8,13 @@
 //! regions are unmapped whole. `calloc` is therefore overflow-check +
 //! `malloc`.
 //!
-//! Stage 1 (single global heap). TODO phase 2: per-thread heaps,
-//! remote-free stacks, errno on OOM. TODO phase 3: quarantine, randomized
-//! placement, decommit watermarks, sealed metadata.
+//! Stage 2: sharded heaps keyed by the architecture thread pointer
+//! (interim per docs/rt-design.md), lock-free cross-shard frees via
+//! per-slab remote bitmaps + dirty lists, futex-parked locks. TODO rt
+//! phase B: key the shard from the TCB slot (or rseq cpu_id), heap
+//! abandonment on thread exit, fork quiescence, errno on OOM. TODO phase
+//! 3: quarantine, randomized placement, decommit watermarks, sealed
+//! metadata, runtime page size.
 #![no_std]
 
 mod classes;

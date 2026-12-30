@@ -12,6 +12,20 @@ pub mod nr {
     pub const MADVISE: usize = 233;
     /// getrandom(2)
     pub const GETRANDOM: usize = 278;
+    /// futex(2)
+    pub const FUTEX: usize = 98;
+}
+
+/// The architecture thread pointer (`tpidr_el0`). Used by the allocator as
+/// its interim shard key (docs/rt-design.md).
+#[inline]
+pub fn thread_ptr() -> usize {
+    let tp;
+    // SAFETY: reading the user thread-ID register has no side effects.
+    unsafe {
+        core::arch::asm!("mrs {0}, tpidr_el0", out(reg) tp, options(nostack, nomem, preserves_flags));
+    }
+    tp
 }
 
 /// Immediate process-fatal trap (SIGTRAP/SIGILL): the hardening abort
