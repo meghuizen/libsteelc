@@ -39,6 +39,20 @@ thread heap (TLS)          one per thread, no lock on the fast path
 - **Thread heaps** own segments. A thread allocates only from its own heap:
   no locking, no false sharing. On thread exit the heap is abandoned to a
   global list and adopted by the next thread that needs its size class.
+- **Shard key, bench-decided:** per-thread heaps (mimalloc baseline) vs
+  per-CPU heaps keyed by the rseq cpu_id rt registers (tcmalloc's modern
+  mode: bounded memory with thousands of threads). The structure is the
+  same either way; stage 2's interim key is a thread-pointer hash
+  (rt-design, interim section), and the key is never load-bearing for
+  correctness, only distribution.
+- **Slot lookup is O(1):** each slab keeps a one-word summary bitmap (bit =
+  "this bitmap word has a free bit"), so find-free-slot is two tzcnt steps,
+  never a word scan. The owner-domain fields and the remote-free fields
+  live on separate cache lines (128 B apart for aarch64 prefetch pairs) so
+  remote frees never false-share with the owner's fast path.
+- **Locks park, never spin forever:** heap locks are bounded-spin then
+  futex wait (private). A pure spinlock livelocks oversubscribed vcores and
+  inverts priority; parking is the December-2026 baseline.
 
 ## Cross-thread free (the mimalloc trick)
 
@@ -84,10 +98,17 @@ never the default.
 ## Memory return (requirement 3: small containers)
 
 - Fully free slabs beyond a small per-heap watermark: `madvise(MADV_FREE)`.
-- Fully free segments after hysteresis: `munmap`.
+- Fully free segments after hysteresis: first into a small **segment cache**
+  (decommitted with `MADV_DONTNEED`: VA kept, kernel re-zeroes on next
+  touch, so the free-memory-is-zero invariant survives reuse and mmap/munmap
+  churn disappears from the segment path), then `munmap`.
+- Guard pages prefer `MADV_GUARD_INSTALL` (Linux 6.13+) over
+  mprotect(PROT_NONE): same fault, no VMA split, so per-slab guards become
+  affordable as a hardening tier.
 - Huge pages are **not** a default commit quantum (unlike the rheo-os sketch;
-  RSS predictability in small containers wins). THP remains available as an
-  explicit opt-in. TODO phase 3: opt-in mechanism.
+  RSS predictability in small containers wins). THP is an explicit opt-in,
+  implemented as `MADV_COLLAPSE` on segment bodies (deliberate, per-range)
+  rather than a process-wide THP mode. TODO phase 3.
 
 ## Bootstrap and process lifecycle
 
