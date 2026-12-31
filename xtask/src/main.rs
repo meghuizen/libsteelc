@@ -55,8 +55,9 @@ fn run(desc: &str, mut c: Command) -> i32 {
 /// take-charge build). Cheap and textual on purpose: runs on every
 /// `cargo xtask check`.
 fn check_no_builtins() -> i32 {
-    // Crates that define or will define libcall-named symbols.
-    let roots = ["simdstr/src/lib.rs", "cabi/src/lib.rs"];
+    // Crates that define or will define libcall-named symbols. math is
+    // libm itself: LLVM loop/idiom rewrites there become self-calls.
+    let roots = ["simdstr/src/lib.rs", "cabi/src/lib.rs", "math/src/lib.rs"];
     let mut bad = Vec::new();
     for r in roots {
         match std::fs::read_to_string(r) {
@@ -698,8 +699,9 @@ fn sysroot(triple: &str) -> i32 {
 /// The libc-test functional subset that must pass against the take-charge
 /// libc.a. Grows with the implemented surface; a test added here never
 /// leaves (ratchet). 100%-of-suite is the phase 1 gate (tests/libc-test).
-// strtod_simple is excluded until libm lands (it generates inputs with
-// sin()); strtod/strtof cover the conversions themselves.
+// The src/math/ ulp suites need fenv.h (mtest.h: fesetround/
+// fetestexcept) — TODO phase 2 with fenv; until then libm is gated by
+// strtod_simple (sin-generated inputs) + the crate's differential tests.
 const LIBC_TEST_SUBSET: &[&str] = &[
     "string_memcpy",
     "string_memset",
@@ -728,6 +730,7 @@ const LIBC_TEST_SUBSET: &[&str] = &[
     "sem_init",
     "wcsstr",
     "wcstol",
+    "strtod_simple",
 ];
 
 /// Build and run the libc-test subset against dist/<host>/lib/libc.a and

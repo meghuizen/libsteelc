@@ -24,7 +24,7 @@ members = [
 ]
 # fuzz/ is deliberately outside the workspace: cargo-fuzz manages its own
 # profiles and libfuzzer-sys does not belong in the normal dependency graph.
-exclude = ["fuzz", "tests/libc-test/upstream"]
+exclude = ["fuzz", "tests/libc-test/upstream", "target"] # target/ can hold throwaway scratch crates (own workspace roots)
 
 [workspace.package]
 version = "0.0.1"
