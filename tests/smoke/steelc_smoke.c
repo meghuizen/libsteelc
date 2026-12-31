@@ -6,6 +6,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <regex.h>
 
 static int fail(int code) { return code; }
 
@@ -137,6 +138,77 @@ int main(void) {
         }
         if (steelc_atoi("-123x") != -123) return fail(24);
         if (steelc_atof("2.5") != 2.5) return fail(25);
+    }
+
+    /* regex: host glibc as differential oracle — same match/nomatch and
+     * identical rm_so/rm_eo for every requested group. */
+    {
+        static const struct { const char *pat; const char *in; int cf; } rcases[] = {
+            {"abc", "xxabcxx", REG_EXTENDED},
+            {"a+", "xaxxaaaa", REG_EXTENDED},
+            {"(a+)(b+)", "xxaaabbyy", REG_EXTENDED},
+            {"a|ab|abc", "abcd", REG_EXTENDED},
+            {"[a-c]+", "zzabcabd", REG_EXTENDED},
+            {"[^a-c]+", "abxyza", REG_EXTENDED},
+            {"[[:digit:][:space:]]+", "ab1 2c", REG_EXTENDED},
+            {"^abc$", "abc", REG_EXTENDED},
+            {"a{2,3}", "aaaa", REG_EXTENDED},
+            {"(a)|(b)", "b", REG_EXTENDED},
+            {"x?y?z?", "z", REG_EXTENDED},
+            {"q[0-9]+", "x q1 qq23", REG_EXTENDED},
+            {"aBc[d-f]", "xAbCEy", REG_EXTENDED | REG_ICASE},
+            {"a.b", "a\nb", REG_EXTENDED | REG_NEWLINE},
+            {"^b", "a\nb", REG_EXTENDED | REG_NEWLINE},
+            {"\\(ab\\)*c", "ababc", 0},
+            {"a\\{2,3\\}", "aaaa", 0},
+            {"\\(a*\\)b\\1", "aabaa", 0},
+            {"*a", "*a", 0},
+            {"", "abc", REG_EXTENDED},
+            {"(x)|(y)|z", "qqz", REG_EXTENDED},
+        };
+        for (unsigned k = 0; k < sizeof rcases / sizeof *rcases; k++) {
+            steelc_regex_t ore;
+            regex_t hre;
+            int oc = steelc_regcomp(&ore, rcases[k].pat, rcases[k].cf);
+            int hc = regcomp(&hre, rcases[k].pat, rcases[k].cf);
+            if ((oc == 0) != (hc == 0)) {
+                fprintf(stderr, "regcomp oracle: %s -> ours %d host %d\n",
+                        rcases[k].pat, oc, hc);
+                return fail(26);
+            }
+            if (oc != 0) continue;
+            steelc_regmatch_t om[8];
+            regmatch_t hm[8];
+            for (int q = 0; q < 8; q++) {
+                om[q].rm_so = om[q].rm_eo = -2;
+                hm[q].rm_so = hm[q].rm_eo = -2;
+            }
+            int oe = steelc_regexec(&ore, rcases[k].in, 8, om, 0);
+            int he = regexec(&hre, rcases[k].in, 8, hm, 0);
+            if ((oe == 0) != (he == 0)) {
+                fprintf(stderr, "regexec oracle: %s on %s -> ours %d host %d\n",
+                        rcases[k].pat, rcases[k].in, oe, he);
+                return fail(27);
+            }
+            if (oe == 0) {
+                unsigned ng = ore.re_nsub < 7 ? ore.re_nsub : 7;
+                for (unsigned g = 0; g <= ng; g++) {
+                    if (om[g].rm_so != hm[g].rm_so || om[g].rm_eo != hm[g].rm_eo) {
+                        fprintf(stderr,
+                                "regexec group oracle: %s on %s group %u: ours %ld,%ld host %ld,%ld\n",
+                                rcases[k].pat, rcases[k].in, g,
+                                (long)om[g].rm_so, (long)om[g].rm_eo,
+                                (long)hm[g].rm_so, (long)hm[g].rm_eo);
+                        return fail(28);
+                    }
+                }
+            }
+            steelc_regfree(&ore);
+            regfree(&hre);
+        }
+        char errbuf[64];
+        if (steelc_regerror(STEELC_REG_NOMATCH, 0, errbuf, sizeof errbuf) == 0)
+            return fail(29);
     }
     return 0;
 }

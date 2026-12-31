@@ -12,6 +12,7 @@ libfuzzer-sys = "0.4"
 steelc-simdstr = { path = "../simdstr" }
 steelc-alloc = { path = "../alloc" }
 steelc-stdio = { path = "../stdio" }
+steelc-regex = { path = "../regex" }
 
 [[bin]]
 name = "printf_format"
@@ -22,6 +23,12 @@ doc = false
 [[bin]]
 name = "scanf_format"
 path = "fuzz_targets/scanf_format.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "regex_parse"
+path = "fuzz_targets/regex_parse.rs"
 test = false
 doc = false
 

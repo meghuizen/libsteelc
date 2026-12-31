@@ -17,6 +17,8 @@ steelc-sys = { path = "../sys" }
 steelc-rt = { path = "../rt" }
 steelc-thread = { path = "../thread" }
 steelc-stdio = { path = "../stdio" }
+steelc-regex = { path = "../regex" }
+steelc-galloc = { path = "../galloc" }
 
 [features]
 # Standalone staticlib build (cargo xtask dist): provides the panic handler

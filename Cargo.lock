@@ -18,6 +18,8 @@ name = "steelc-cabi"
 version = "0.0.1"
 dependencies = [
  "steelc-alloc",
+ "steelc-galloc",
+ "steelc-regex",
  "steelc-rt",
  "steelc-simdstr",
  "steelc-stdio",
@@ -28,6 +30,13 @@ dependencies = [
 [[package]]
 name = "steelc-compat-glibc"
 version = "0.0.1"
+
+[[package]]
+name = "steelc-galloc"
+version = "0.0.1"
+dependencies = [
+ "steelc-alloc",
+]
 
 [[package]]
 name = "steelc-ld"
@@ -48,6 +57,20 @@ version = "0.0.1"
 [[package]]
 name = "steelc-net"
 version = "0.0.1"
+
+[[package]]
+name = "steelc-regex"
+version = "0.0.1"
+dependencies = [
+ "steelc-simdstr",
+]
+
+[[package]]
+name = "steelc-regexbench"
+version = "0.1.0"
+dependencies = [
+ "steelc-regex",
+]
 
 [[package]]
 name = "steelc-rt"

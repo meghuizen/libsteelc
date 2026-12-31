@@ -46,3 +46,19 @@ once that limit is hit: consecutive `EAGAIN`/`ENOMEM` fork results sleep
 with exponential backoff (1 ms doubling to 1 s) before returning. A failure
 loop converges to one syscall per second per process; one incidental
 failure costs ~1 ms; any success resets the backoff. Always on.
+
+## Regex: linear time, no ReDoS
+
+`regexec` matching runs on a Pike VM: guaranteed O(pattern x input)
+time and bounded memory, so hostile patterns like `(a+)+$` cannot hang
+the process (glibc and musl both backtrack and are exploitable this
+way). Pattern compilation caps nesting depth, instruction count and
+`{m,n}` bounds (RE_DUP_MAX 255), and parses iteratively or with capped
+recursion, so hostile patterns cannot overflow the stack either.
+
+The exception POSIX forces: back-references (`\1`..`\9`) cannot be
+matched by any finite automaton. Those patterns — and only those — run
+on a backtracker with a hard step budget; when the budget is exhausted,
+regexec returns REG_ESPACE instead of hanging. This is a deliberate,
+documented deviation: the alternatives are refusing backrefs entirely
+(RE2) or unbounded exponential blowup (glibc, musl).

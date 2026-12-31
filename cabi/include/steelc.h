@@ -208,6 +208,37 @@ int steelc_atoi(const char *s);
 long steelc_atol(const char *s);
 long long steelc_atoll(const char *s);
 
+/* POSIX regex (musl layout). Matching is linear-time (Pike VM) — no
+ * ReDoS; back-reference patterns run on a step-budgeted backtracker
+ * that returns STEELC_REG_ESPACE instead of hanging (see SECURITY.md). */
+typedef long steelc_regoff_t;
+typedef struct {
+    unsigned long re_nsub;
+    void *__opaque, *__padding[4];
+    unsigned long __nsub2;
+    char __padding2;
+} steelc_regex_t;
+typedef struct {
+    steelc_regoff_t rm_so;
+    steelc_regoff_t rm_eo;
+} steelc_regmatch_t;
+
+#define STEELC_REG_EXTENDED 1
+#define STEELC_REG_ICASE    2
+#define STEELC_REG_NEWLINE  4
+#define STEELC_REG_NOSUB    8
+#define STEELC_REG_NOTBOL   1
+#define STEELC_REG_NOTEOL   2
+#define STEELC_REG_NOMATCH  1
+#define STEELC_REG_ESPACE   12
+
+int steelc_regcomp(steelc_regex_t *preg, const char *pattern, int cflags);
+int steelc_regexec(const steelc_regex_t *preg, const char *string,
+                   unsigned long nmatch, steelc_regmatch_t *pmatch, int eflags);
+unsigned long steelc_regerror(int errcode, const steelc_regex_t *preg,
+                              char *buf, unsigned long size);
+void steelc_regfree(steelc_regex_t *preg);
+
 /* string family (steelc-simdstr) */
 void *steelc_memcpy(void *dst, const void *src, size_t n);
 void *steelc_memset(void *dst, int c, size_t n);

@@ -121,6 +121,8 @@ fn bench(rest: &[String]) -> i32 {
     let mut c = Command::new("cargo");
     let pkg = if rest.iter().any(|a| a == "--strto") {
         "steelc-strtobench"
+    } else if rest.iter().any(|a| a == "--regex") {
+        "steelc-regexbench"
     } else {
         "steelc-mallocbench"
     };

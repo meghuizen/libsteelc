@@ -3,9 +3,14 @@
 //! against `abi`.
 #![no_std]
 
+extern crate alloc as rust_alloc;
+// The steelc allocator backs Rust's `alloc` in this staticlib.
+use steelc_galloc as _;
+
 mod alloc;
 mod process;
 mod pthread;
+mod regex;
 mod stdio;
 mod stdlib;
 mod string;
@@ -92,3 +97,12 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 #[cfg(feature = "freestanding")]
 #[no_mangle]
 extern "C" fn rust_eh_personality() {}
+
+/// Same story for the prebuilt `alloc` rlib: its cold error paths carry
+/// `_Unwind_Resume` references that are unreachable under panic=abort.
+/// Goes away when dist moves to build-std (TODO phase 1).
+#[cfg(feature = "freestanding")]
+#[no_mangle]
+extern "C" fn _Unwind_Resume() -> ! {
+    steelc_sys::trap()
+}

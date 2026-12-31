@@ -1,0 +1,12 @@
+[package]
+name = "steelc-regex"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+steelc-simdstr = { path = "../simdstr" }
+
+[lints]
+workspace = true

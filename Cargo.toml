@@ -5,6 +5,8 @@ members = [
     "sys",
     "rt",
     "alloc",
+    "galloc",
+    "regex",
     "simdstr",
     "stdio",
     "math",
@@ -17,6 +19,7 @@ members = [
     "xtask",
     "bench/mallocbench",
     "bench/strtobench",
+    "bench/regexbench",
 ]
 # fuzz/ is deliberately outside the workspace: cargo-fuzz manages its own
 # profiles and libfuzzer-sys does not belong in the normal dependency graph.
