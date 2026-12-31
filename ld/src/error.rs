@@ -190,7 +190,13 @@ impl Writer {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
+
+    /// Hosted tests share the FOREIGN slot (no steelc TCB), so the three
+    /// set/take tests must not interleave; serialize them.
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn msg_bytes(p: *mut u8) -> &'static [u8] {
         assert!(!p.is_null());
@@ -206,6 +212,7 @@ mod tests {
 
     #[test]
     fn set_take_roundtrip() {
+        let _g = LOCK.lock().unwrap();
         set(b"/lib/x.so", DlError::WxSegment);
         let m = msg_bytes(take());
         assert!(m.ends_with(b"W+X segment refused (W^X policy)"));
@@ -216,6 +223,7 @@ mod tests {
 
     #[test]
     fn unsupported_reloc_has_number() {
+        let _g = LOCK.lock().unwrap();
         set(b"", DlError::UnsupportedReloc(1027));
         let m = msg_bytes(take());
         assert!(m.ends_with(b"unsupported relocation type 1027"));
@@ -223,6 +231,7 @@ mod tests {
 
     #[test]
     fn truncation_is_safe() {
+        let _g = LOCK.lock().unwrap();
         let long = [b'a'; 300];
         set(&long, DlError::Open);
         let m = msg_bytes(take());
