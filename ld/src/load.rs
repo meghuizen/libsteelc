@@ -91,7 +91,7 @@ fn fstat_fd(fd: isize) -> Result<(u64, u64, u64), DlError> {
 /// mapping past EOF).
 pub fn read_headers(fd: isize, file_size: u64, page: usize) -> Result<LoadPlan, DlError> {
     let mut eh = [0u8; elf::EHDR_SIZE];
-    if sys::pread(fd, &mut eh, 0) != elf::EHDR_SIZE as isize {
+    if sys::pread_buf(fd, &mut eh, 0) != elf::EHDR_SIZE as isize {
         return Err(DlError::BadElf);
     }
     let e = elf::parse_ehdr(&eh)?;
@@ -101,7 +101,7 @@ pub fn read_headers(fd: isize, file_size: u64, page: usize) -> Result<LoadPlan, 
         _ => return Err(DlError::BadPhdrs),
     }
     let mut ph = [0u8; MAX_PHDRS * elf::PHDR_SIZE];
-    if sys::pread(fd, &mut ph[..ph_bytes], e.phoff) != ph_bytes as isize {
+    if sys::pread_buf(fd, &mut ph[..ph_bytes], e.phoff) != ph_bytes as isize {
         return Err(DlError::BadPhdrs);
     }
     let plan = elf::parse_phdrs(&ph[..ph_bytes], e.phnum, page)?;

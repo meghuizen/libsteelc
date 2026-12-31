@@ -19,8 +19,6 @@ pub mod nr {
     pub const OPENAT: usize = 257;
     /// read(2)
     pub const READ: usize = 0;
-    /// pread64(2)
-    pub const PREAD64: usize = 17;
     /// close(2)
     pub const CLOSE: usize = 3;
     /// wait4(2)

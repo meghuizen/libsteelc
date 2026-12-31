@@ -261,7 +261,7 @@ pub unsafe fn open_ro(path: *const u8) -> isize {
 
 /// Raw pread64(2): read at an absolute offset without moving the file
 /// position. Returns bytes read or -errno.
-pub fn pread(fd: isize, buf: &mut [u8], off: u64) -> isize {
+pub fn pread_buf(fd: isize, buf: &mut [u8], off: u64) -> isize {
     // SAFETY: the kernel writes at most `buf.len()` bytes into `buf`.
     unsafe {
         arch::syscall6(
