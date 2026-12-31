@@ -180,10 +180,20 @@ for correctness, only for distribution.
   signal tier, TODO phase D), and the ssp symbols (__stack_chk_guard
   seeded from the TCB canary draw at boot, __stack_chk_fail -> trap; the
   freestanding boot test now compiles with the default stack protector).
-  Completed since: robust mutexes (kernel robust-list protocol —
-  set_robust_list per thread, tid-valued futex word, EOWNERDEAD claim,
-  pthread_mutex_consistent, poison to ENOTRECOVERABLE; needs our TCB, so
-  foreign host-libc threads must not use them), PRIO_INHERIT mutexes via
+  Completed since: robust mutexes on musl's split model — the userspace
+  robust walk at pthread_exit is the primary owner-death path (marks
+  OWNER_DIED, wakes in the mutex's own futex namespace, runs before a
+  detached thread unmaps its TCB) and the kernel robust list
+  (set_robust_list per thread, pending slot around acquire/release,
+  futex_offset -16) is the backstop for process death with pshared
+  mutexes; tid-valued futex word, EOWNERDEAD claim,
+  pthread_mutex_consistent, poison to ENOTRECOVERABLE (word 0x7fffffff;
+  for PI the waiters field holds the poison, the kernel owns the word);
+  robust+recursive and robust+PI combos, with the kernel transferring
+  contended PI ownership at death (exit_pi_state_list) — needs our TCB,
+  so foreign host-libc threads must not use them. PI type semantics are
+  musl-exact: NORMAL relock deadlocks (the kernel's EDEADLK becomes a
+  sleep), ERRORCHECK returns EDEADLK, RECURSIVE counts. PRIO_INHERIT via
   FUTEX_LOCK_PI/UNLOCK_PI (pthread_mutexattr_setprotocol; PRIO_PROTECT
   returns ENOTSUP, TODO), timed rwlock (timedrdlock/timedwrlock),
   cleanup handlers (_steelc_pthread_cleanup_push/_pop + header macros;
@@ -194,9 +204,11 @@ for correctness, only for distribution.
   the boot gate builds and runs both -static and -static-pie), RELRO
   re-protection + mseal after bring-up, and the AT_SECURE checkpoint
   (rt::secure(); no env knobs exist by design, SECURITY.md).
-  qemu-user caveat: set_robust_list is ENOSYS there, so robust-recovery
-  tests self-skip; the lock paths themselves still run everywhere.
-  Still TODO: PRIO_PROTECT ceilings, robust+PI/robust+recursive combos,
-  dlstart handoff for the dynamic linker (own milestone).
+  qemu-user caveat: set_robust_list is ENOSYS there, so only the kernel
+  backstop (process death with pshared mutexes) is unavailable; the
+  userspace exit walk makes thread-exit robust recovery work everywhere.
+  Still TODO: PRIO_PROTECT ceilings, EOWNERDEAD propagation out of
+  pthread_cond_wait's relock, dlstart handoff for the dynamic linker
+  (own milestone).
 - Per new arch: follow .claude/skills/add-architecture/SKILL.md — one Lanes
   impl, one sys arch module, one rt asm file, TLS row in the table above.

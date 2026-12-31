@@ -13,9 +13,8 @@
 //!   when someone actually sleeps.
 //! - Thread identity must be O(1): pthread_t is the TCB pointer.
 //!
-//! TODO phase C remainder: priority protocols, robust mutexes, timed
-//! rwlock, kick-out-of-syscall cancellation (signal tier), cleanup
-//! handlers (take-charge headers).
+//! TODO phase C remainder: PRIO_PROTECT ceilings, kick-out-of-syscall
+//! cancellation (signal tier).
 #![no_std]
 
 pub mod barrier;

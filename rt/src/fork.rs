@@ -98,6 +98,18 @@ pub fn fork() -> isize {
     if pid == 0 {
         crate::process::spawn_lock_reset();
         steelc_alloc::fork_child();
+        // The kernel clears a forked task's robust-list registration, so
+        // the first robust-mutex use in the child must re-register (musl
+        // clears robust_list.off/pending in __post_Fork the same way).
+        if crate::tcb::Tcb::is_ours() {
+            // SAFETY: is_ours says the TP carries our TCB; the child is
+            // single-threaded, nothing races these fields.
+            unsafe {
+                let tcb = crate::tcb::Tcb::current();
+                (*tcb).robust_registered = false;
+                (*tcb).robust_head[2] = 0;
+            }
+        }
         // Fresh process: its own failure history starts clean.
         CONSEC_FAILS.store(0, Ordering::Relaxed);
         run_atfork(2, false);

@@ -271,6 +271,52 @@ pub unsafe extern "C" fn steelc_pthread_mutexattr_setprotocol(attr: *mut u32, pr
 }
 
 /// # Safety
+/// C contract of pthread_mutexattr_getpshared.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_mutexattr_getpshared(
+    attr: *const u32,
+    pshared: *mut i32,
+) -> i32 {
+    if attr.is_null() || pshared.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: initialized attr and an out slot per contract.
+    unsafe { pshared.write(((*attr & steelc_thread::mutex::PSHARED) >> 5) as i32) };
+    0
+}
+
+/// # Safety
+/// C contract of pthread_mutexattr_getrobust.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_mutexattr_getrobust(
+    attr: *const u32,
+    robust: *mut i32,
+) -> i32 {
+    if attr.is_null() || robust.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: initialized attr and an out slot per contract.
+    unsafe { robust.write(((*attr & steelc_thread::mutex::ROBUST) >> 4) as i32) };
+    0
+}
+
+/// # Safety
+/// C contract of pthread_mutexattr_getprotocol (PRIO_NONE 0 or
+/// PRIO_INHERIT 1; PRIO_PROTECT is never stored — setprotocol rejects it).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_mutexattr_getprotocol(
+    attr: *const u32,
+    proto: *mut i32,
+) -> i32 {
+    if attr.is_null() || proto.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: initialized attr and an out slot per contract.
+    unsafe { proto.write(((*attr & steelc_thread::mutex::PRIO_INHERIT) >> 8) as i32) };
+    0
+}
+
+/// # Safety
 /// C contract of pthread_mutex_consistent (robust mutex held in
 /// EOWNERDEAD state).
 #[no_mangle]

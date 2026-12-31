@@ -380,6 +380,9 @@ alias! {
     pthread_mutex_trylock => steelc_pthread_mutex_trylock;
     pthread_mutex_unlock => steelc_pthread_mutex_unlock;
     pthread_mutexattr_destroy => steelc_pthread_mutexattr_destroy;
+    pthread_mutexattr_getprotocol => steelc_pthread_mutexattr_getprotocol;
+    pthread_mutexattr_getpshared => steelc_pthread_mutexattr_getpshared;
+    pthread_mutexattr_getrobust => steelc_pthread_mutexattr_getrobust;
     pthread_mutexattr_gettype => steelc_pthread_mutexattr_gettype;
     pthread_mutexattr_init => steelc_pthread_mutexattr_init;
     pthread_mutexattr_setprotocol => steelc_pthread_mutexattr_setprotocol;
