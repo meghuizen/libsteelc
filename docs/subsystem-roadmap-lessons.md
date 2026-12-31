@@ -12,12 +12,16 @@ anti-pattern our abi coverage ratchet replaces.
 - Peers: c-gull outsources to the tz-rs crate (a dependency we won't
   take); relibc hand-rolls ~970 lines; musl parses TZif v2/v3 directly
   with a tiny cursor.
-- Ours: cstd/src/tz.rs TZif parser (bounded cursor over an mmap'd
-  /etc/localtime; v2/v3 incl. the footer TZ string), POSIX TZ env
-  grammar as a second small parser. BOTH get fuzz targets the same day
-  (parser rule). Cache the parsed table behind a seqlock like the DNS
-  cache; tzset() swaps it atomically. TZ/TZDIR are setuid-scrubbed env
-  (follows the getenv phase-2 track).
+- Ours (DONE): cstd/src/tz.rs TZif v1/v2/v3 parser (bounded cursor
+  over the mmap'd file, 1 MiB cap, every count/index validated; footer
+  TZ string) + POSIX TZ grammar as a second parser; fuzz targets
+  tzif_parse and tz_posix (same day, seeded from real zoneinfo). The
+  parsed zone sits in one static arena behind a seqlock like the DNS
+  cache; tzset() republishes atomically; localtime_r/mktime/strftime
+  %Z/%z follow musl semantics (differential-tested against the host
+  libc; pre-1970 POSIX-rule DST is a known glibc divergence we decide
+  musl's way). TZ/TZDIR setuid scrub stays on the getenv phase-2
+  track; secure mode is enforced at use time like musl meanwhile.
 
 ## Locale
 - Peers: relibc ships ~200 lines (C/POSIX only); musl pins C.UTF-8

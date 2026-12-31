@@ -111,3 +111,15 @@ name = "crypt_setting"
 path = "fuzz_targets/crypt_setting.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "tzif_parse"
+path = "fuzz_targets/tzif_parse.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "tz_posix"
+path = "fuzz_targets/tz_posix.rs"
+test = false
+doc = false

@@ -98,6 +98,33 @@ these variables follows the same rules as the rest of the environment
 surface (secure-mode scrubbing, TODO phase 2 tracked with the other
 `getenv` consumers).
 
+## Time zones (TZif / TZ)
+
+`localtime` and friends read attacker-influenceable input on two paths:
+the `TZ` environment variable and zoneinfo files. Hardening (all
+stricter than musl, semantics otherwise musl-exact):
+
+- The TZif parser (`cstd/src/tz.rs`) is a bounded cursor over the
+  mapped bytes: counts are capped (4096 transitions, 256 types, 512
+  abbreviation bytes, 1 MiB file size), every file-supplied index is
+  validated (type indexes < typecnt, abbreviation offsets < charcnt,
+  NUL-terminated abbreviations, strictly increasing transition times).
+  A file failing validation falls back to UTC; it is never indexed
+  raw (musl trusts the file layout). Fuzz targets: `tzif_parse`,
+  `tz_posix` (both parsers, seeded from real zoneinfo files).
+- Relative `TZ` zone names are validated before the zoneinfo search:
+  components of `[A-Za-z0-9_+-]+` separated by `/` only — no `.`, so
+  no `..` traversal (the modern distro-patch rule). Absolute and
+  `:`-prefixed paths follow musl's secure-mode rule: ignored under
+  AT_SECURE except `/etc/localtime`. `TZDIR` is not honored.
+- TZ/TZDIR are on the phase-2 secure-mode env scrub list with the
+  other `getenv` consumers.
+- The parsed zone lives in one static arena behind a seqlock (same
+  discipline as the DNS cache): no allocation, lock-free reads, and no
+  syscalls in `localtime_r` after the first load. The POSIX TZ parser
+  saturates instead of wrapping on absurd digit strings (musl's
+  accumulation can overflow).
+
 ## Reporting a vulnerability
 
 Report privately to the maintainers (TODO: contact). No public issues for

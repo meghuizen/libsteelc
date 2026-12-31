@@ -1,7 +1,7 @@
 //! Calendar math: musl's __secs_to_tm / __tm_to_secs (ported, MIT) and
-//! a C-locale strftime. No timezone database: the locale model is
-//! UTC-only, matching musl without /etc/localtime (TODO phase 2: TZ
-//! env parsing + zoneinfo).
+//! a C-locale strftime (full musl engine: pad/width/+ flags, ISO week
+//! numbers, %z/%Z from the broken-down time). Time zones live in
+//! [`crate::tz`]; gmtime/timegm stay pure UTC here.
 
 /// Broken-down time, musl `struct tm` field order (libc ABI layout is
 /// applied in cabi; this is the logic-side mirror, same offsets).
@@ -114,14 +114,14 @@ pub fn secs_to_tm(t: i64) -> Option<Tm> {
     })
 }
 
-fn is_leap(y: i64) -> bool {
+pub(crate) fn is_leap(y: i64) -> bool {
     // y is years since 1900.
     let y = y + 1900;
     y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
 }
 
 /// musl __month_to_secs.
-fn month_to_secs(month: i32, leap: bool) -> i64 {
+pub(crate) fn month_to_secs(month: i32, leap: bool) -> i64 {
     const SECS_THROUGH_MONTH: [i64; 12] = [
         0,
         31 * 86400,
@@ -144,7 +144,7 @@ fn month_to_secs(month: i32, leap: bool) -> i64 {
 }
 
 /// musl __year_to_secs (years since 1900, Gregorian).
-fn year_to_secs(year: i64) -> i64 {
+pub(crate) fn year_to_secs(year: i64) -> i64 {
     // Days from 1970-01-01 to year-01-01: 365 per year plus the leap
     // days of the Gregorian years strictly before `year`.
     let y = year + 1900;
@@ -200,194 +200,365 @@ const MON_LONG: [&[u8]; 12] = [
     b"December",
 ];
 
-struct Out<'a> {
-    buf: &'a mut [u8],
-    pos: usize,
-    overflow: bool,
+/// ISO 8601 week number (musl week_num, strftime.c).
+fn week_num(tm: &Tm) -> i64 {
+    let yday = i64::from(tm.tm_yday);
+    let wday = i64::from(tm.tm_wday);
+    let mut val = (yday + 7 - (wday + 6).rem_euclid(7)) / 7;
+    // If 1 Jan is just 1-3 days past Monday, the previous week is also
+    // in this year.
+    if (wday + 371 - yday - 2).rem_euclid(7) <= 2 {
+        val += 1;
+    }
+    if val == 0 {
+        val = 52;
+        // If 31 December of prev year a Thursday, or Friday of a leap
+        // year, then the prev year has 53 weeks.
+        let dec31 = (wday + 7 - yday - 1).rem_euclid(7);
+        if dec31 == 4 || (dec31 == 5 && is_leap(i64::from(tm.tm_year).rem_euclid(400) - 1)) {
+            val += 1;
+        }
+    } else if val == 53 {
+        // If 1 January is not a Thursday, and not a Wednesday of a leap
+        // year, then this year has only 52 weeks.
+        let jan1 = (wday + 371 - yday).rem_euclid(7);
+        if jan1 != 4 && (jan1 != 3 || !is_leap(i64::from(tm.tm_year))) {
+            val = 1;
+        }
+    }
+    val
 }
 
-impl Out<'_> {
-    fn push(&mut self, s: &[u8]) {
-        for &b in s {
-            if self.pos < self.buf.len() {
-                self.buf[self.pos] = b;
-                self.pos += 1;
+/// One formatted piece: bytes in the caller's scratch buffer, or a
+/// static string.
+enum Piece {
+    /// `tmp[..len]`.
+    Buf(usize),
+    /// A static byte string.
+    St(&'static [u8]),
+}
+
+/// Format `val` into `tmp` like musl's number label: pad mode b'-'
+/// (none), b'_' (spaces to width) or b'0' (zeros to width, sign
+/// counted inside the width like printf %0*lld). Returns the length.
+fn num_into(tmp: &mut [u8; 100], val: i64, width: usize, pad: u8) -> usize {
+    let mut digits = [0u8; 20];
+    let neg = val < 0;
+    let mut u = val.unsigned_abs();
+    let mut i = digits.len();
+    loop {
+        i -= 1;
+        digits[i] = b'0' + (u % 10) as u8;
+        u /= 10;
+        if u == 0 {
+            break;
+        }
+    }
+    let d = &digits[i..];
+    let body = d.len() + usize::from(neg);
+    let width = width.min(tmp.len());
+    let mut l = 0usize;
+    match pad {
+        b'-' => {}
+        b'_' => {
+            for _ in body..width {
+                tmp[l] = b' ';
+                l += 1;
+            }
+        }
+        _ => {
+            if neg {
+                tmp[l] = b'-';
+                l += 1;
+            }
+            for _ in body..width {
+                tmp[l] = b'0';
+                l += 1;
+            }
+            tmp[l..l + d.len()].copy_from_slice(d);
+            return l + d.len();
+        }
+    }
+    if neg {
+        tmp[l] = b'-';
+        l += 1;
+    }
+    tmp[l..l + d.len()].copy_from_slice(d);
+    l + d.len()
+}
+
+/// musl __strftime_fmt_1 (C locale): one conversion into `tmp`.
+/// None = unknown specifier (strftime stops and returns 0, as musl).
+fn fmt_1(tmp: &mut [u8; 100], spec: u8, tm: &Tm, pad: u8) -> Option<Piece> {
+    // C-locale nl_langinfo items.
+    const D_T_FMT: &[u8] = b"%a %b %e %H:%M:%S %Y";
+    const D_FMT: &[u8] = b"%m/%d/%y";
+    const T_FMT: &[u8] = b"%H:%M:%S";
+    const T_FMT_AMPM: &[u8] = b"%I:%M:%S %p";
+    let wd = tm.tm_wday;
+    let mo = tm.tm_mon;
+    let mut width = 2usize;
+    let mut def_pad = b'0';
+    let val: i64;
+    match spec {
+        b'a' => {
+            return Some(if (0..7).contains(&wd) {
+                Piece::St(WDAY_SHORT[wd as usize])
             } else {
-                self.overflow = true;
+                Piece::St(b"-")
+            })
+        }
+        b'A' => {
+            return Some(if (0..7).contains(&wd) {
+                Piece::St(WDAY_LONG[wd as usize])
+            } else {
+                Piece::St(b"-")
+            })
+        }
+        b'b' | b'h' => {
+            return Some(if (0..12).contains(&mo) {
+                Piece::St(MON_SHORT[mo as usize])
+            } else {
+                Piece::St(b"-")
+            })
+        }
+        b'B' => {
+            return Some(if (0..12).contains(&mo) {
+                Piece::St(MON_LONG[mo as usize])
+            } else {
+                Piece::St(b"-")
+            })
+        }
+        b'c' => return recurse(tmp, D_T_FMT, tm),
+        b'C' => val = (1900 + i64::from(tm.tm_year)) / 100,
+        b'e' | b'd' => {
+            if spec == b'e' {
+                def_pad = b'_';
+            }
+            val = i64::from(tm.tm_mday);
+        }
+        b'D' => return recurse(tmp, b"%m/%d/%y", tm),
+        b'F' => return recurse(tmp, b"%Y-%m-%d", tm),
+        b'g' | b'G' => {
+            let mut v = i64::from(tm.tm_year) + 1900;
+            if tm.tm_yday < 3 && week_num(tm) != 1 {
+                v -= 1;
+            } else if tm.tm_yday > 360 && week_num(tm) == 1 {
+                v += 1;
+            }
+            if spec == b'g' {
+                val = v % 100;
+            } else {
+                val = v;
+                width = 4;
             }
         }
-    }
-    fn num(&mut self, v: i64, width: usize, pad: u8) {
-        let mut tmp = [0u8; 20];
-        let neg = v < 0;
-        let mut u = v.unsigned_abs();
-        let mut i = tmp.len();
-        loop {
-            i -= 1;
-            tmp[i] = b'0' + (u % 10) as u8;
-            u /= 10;
-            if u == 0 {
-                break;
+        b'H' => val = i64::from(tm.tm_hour),
+        b'I' => {
+            let mut v = i64::from(tm.tm_hour);
+            if v == 0 {
+                v = 12;
+            } else if v > 12 {
+                v -= 12;
             }
+            val = v;
         }
-        let digits = tmp.len() - i;
-        if neg {
-            self.push(b"-");
+        b'j' => {
+            val = i64::from(tm.tm_yday) + 1;
+            width = 3;
         }
-        for _ in digits..width {
-            self.push(&[pad]);
+        b'm' => val = i64::from(tm.tm_mon) + 1,
+        b'M' => val = i64::from(tm.tm_min),
+        b'n' => return Some(Piece::St(b"\n")),
+        b'p' => return Some(Piece::St(if tm.tm_hour >= 12 { b"PM" } else { b"AM" })),
+        b'r' => return recurse(tmp, T_FMT_AMPM, tm),
+        b'R' => return recurse(tmp, b"%H:%M", tm),
+        b's' => {
+            val = tm_to_secs(tm) - tm.tm_gmtoff;
+            width = 1;
         }
-        self.push(&tmp[i..]);
+        b'S' => val = i64::from(tm.tm_sec),
+        b't' => return Some(Piece::St(b"\t")),
+        b'T' => return recurse(tmp, T_FMT, tm),
+        b'u' => {
+            val = i64::from(if tm.tm_wday == 0 { 7 } else { tm.tm_wday });
+            width = 1;
+        }
+        b'U' => val = (i64::from(tm.tm_yday) + 7 - i64::from(tm.tm_wday)) / 7,
+        b'W' => {
+            val = (i64::from(tm.tm_yday) + 7 - (i64::from(tm.tm_wday) + 6).rem_euclid(7)) / 7;
+        }
+        b'V' => val = week_num(tm),
+        b'w' => {
+            val = i64::from(tm.tm_wday);
+            width = 1;
+        }
+        b'x' => return recurse(tmp, D_FMT, tm),
+        b'X' => return recurse(tmp, T_FMT, tm),
+        b'y' => val = (i64::from(tm.tm_year) + 1900).rem_euclid(100),
+        b'Y' => {
+            let v = i64::from(tm.tm_year) + 1900;
+            if v >= 10000 {
+                tmp[0] = b'+';
+                let n = num_into_at(tmp, 1, v);
+                return Some(Piece::Buf(n));
+            }
+            val = v;
+            width = 4;
+        }
+        b'z' => {
+            if tm.tm_isdst < 0 {
+                return Some(Piece::St(b""));
+            }
+            let v = tm.tm_gmtoff / 3600 * 100 + tm.tm_gmtoff % 3600 / 60;
+            tmp[0] = if v < 0 { b'-' } else { b'+' };
+            let mut u = v.unsigned_abs().min(9999) as u32;
+            for i in (1..5).rev() {
+                tmp[i] = b'0' + (u % 10) as u8;
+                u /= 10;
+            }
+            return Some(Piece::Buf(5));
+        }
+        b'Z' => {
+            if tm.tm_isdst < 0 {
+                return Some(Piece::St(b""));
+            }
+            let p = crate::tz::tm_to_tzname(tm.tm_zone);
+            let mut n = 0usize;
+            // SAFETY: tm_to_tzname only returns pointers into
+            // NUL-terminated zone storage we own (or "").
+            while n < tmp.len() && unsafe { *p.add(n) } != 0 {
+                // SAFETY: as above; bounded by the NUL.
+                tmp[n] = unsafe { *p.add(n) };
+                n += 1;
+            }
+            return Some(Piece::Buf(n));
+        }
+        b'%' => return Some(Piece::St(b"%")),
+        _ => return None,
     }
+    let p = if pad != 0 { pad } else { def_pad };
+    Some(Piece::Buf(num_into(tmp, val, width, p)))
 }
 
-/// strftime(3), C locale, UTC zone. Returns bytes written (excl. NUL),
-/// or 0 when the buffer is too small (POSIX).
-pub fn strftime(buf: &mut [u8], fmt: &[u8], tm: &Tm) -> usize {
-    if buf.is_empty() {
-        return 0;
+/// Append `val`'s decimal digits at `tmp[at..]`; returns the new length.
+fn num_into_at(tmp: &mut [u8; 100], at: usize, val: i64) -> usize {
+    let mut sub = [0u8; 100];
+    let n = num_into(&mut sub, val, 1, b'-');
+    let n = n.min(tmp.len() - at);
+    tmp[at..at + n].copy_from_slice(&sub[..n]);
+    at + n
+}
+
+/// Recursive sub-format (musl recu_strftime).
+fn recurse(tmp: &mut [u8; 100], fmt: &[u8], tm: &Tm) -> Option<Piece> {
+    let n = strftime(tmp, fmt, tm);
+    if n == 0 {
+        return None;
     }
-    let (maxlen, w) = {
-        let len = buf.len() - 1; // room for NUL
-        (len, buf)
-    };
-    let mut out = Out {
-        buf: &mut w[..maxlen],
-        pos: 0,
-        overflow: false,
-    };
-    let wd = tm.tm_wday.rem_euclid(7) as usize;
-    let mo = tm.tm_mon.rem_euclid(12) as usize;
-    let mut i = 0;
-    while i < fmt.len() {
-        if fmt[i] != b'%' {
-            out.push(&fmt[i..=i]);
+    Some(Piece::Buf(n))
+}
+
+/// strftime(3), C locale (musl __strftime_l port: pad/width/+ flags,
+/// E/O accepted and ignored). Returns bytes written (excl. NUL), or 0
+/// when the buffer is too small or the format has an unknown
+/// conversion (musl behavior).
+pub fn strftime(buf: &mut [u8], fmt: &[u8], tm: &Tm) -> usize {
+    let n = buf.len();
+    let mut l = 0usize;
+    let mut i = 0usize;
+    while l < n {
+        let Some(&ch) = fmt.get(i) else {
+            buf[l] = 0;
+            return l;
+        };
+        if ch != b'%' {
+            buf[l] = ch;
+            l += 1;
             i += 1;
             continue;
         }
         i += 1;
-        // Skip E/O modifiers (C locale: no effect).
+        let mut pad = 0u8;
+        if matches!(fmt.get(i), Some(b'-') | Some(b'_') | Some(b'0')) {
+            pad = fmt[i];
+            i += 1;
+        }
+        let plus = fmt.get(i) == Some(&b'+');
+        if plus {
+            i += 1;
+        }
+        let digit_start = i;
+        let mut width = 0usize;
+        while fmt.get(i).is_some_and(u8::is_ascii_digit) {
+            width = width
+                .saturating_mul(10)
+                .saturating_add(usize::from(fmt[i] - b'0'))
+                .min(100_000);
+            i += 1;
+        }
+        // Width only applies to C/F/G/Y, checked before the E/O skip
+        // (musl); an explicit zero width with digits means width 1.
+        let wspec = fmt.get(i).copied().unwrap_or(0);
+        if matches!(wspec, b'C' | b'F' | b'G' | b'Y') {
+            if width == 0 && i != digit_start {
+                width = 1;
+            }
+        } else {
+            width = 0;
+        }
         if matches!(fmt.get(i), Some(b'E') | Some(b'O')) {
             i += 1;
         }
         let Some(&spec) = fmt.get(i) else { break };
         i += 1;
-        match spec {
-            b'a' => out.push(WDAY_SHORT[wd]),
-            b'A' => out.push(WDAY_LONG[wd]),
-            b'b' | b'h' => out.push(MON_SHORT[mo]),
-            b'B' => out.push(MON_LONG[mo]),
-            b'c' => {
-                // "%a %b %e %H:%M:%S %Y"
-                out.push(WDAY_SHORT[wd]);
-                out.push(b" ");
-                out.push(MON_SHORT[mo]);
-                out.push(b" ");
-                out.num(i64::from(tm.tm_mday), 2, b' ');
-                out.push(b" ");
-                out.num(i64::from(tm.tm_hour), 2, b'0');
-                out.push(b":");
-                out.num(i64::from(tm.tm_min), 2, b'0');
-                out.push(b":");
-                out.num(i64::from(tm.tm_sec), 2, b'0');
-                out.push(b" ");
-                out.num(i64::from(tm.tm_year) + 1900, 4, b'0');
+        let mut tmp = [0u8; 100];
+        let Some(piece) = fmt_1(&mut tmp, spec, tm, pad) else {
+            break;
+        };
+        let mut src: &[u8] = match piece {
+            Piece::Buf(len) => &tmp[..len],
+            Piece::St(s) => s,
+        };
+        if width > 0 {
+            // Trim sign and leading zeros, then zero-pad to the field
+            // width, with the '+' flag and pre-1900 sign handling.
+            if matches!(src.first(), Some(b'+') | Some(b'-')) {
+                src = &src[1..];
             }
-            b'C' => out.num((i64::from(tm.tm_year) + 1900).div_euclid(100), 2, b'0'),
-            b'd' => out.num(i64::from(tm.tm_mday), 2, b'0'),
-            b'D' => {
-                out.num(i64::from(tm.tm_mon) + 1, 2, b'0');
-                out.push(b"/");
-                out.num(i64::from(tm.tm_mday), 2, b'0');
-                out.push(b"/");
-                out.num((i64::from(tm.tm_year) + 1900).rem_euclid(100), 2, b'0');
+            while src.len() >= 2 && src[0] == b'0' && src[1].is_ascii_digit() {
+                src = &src[1..];
             }
-            b'e' => out.num(i64::from(tm.tm_mday), 2, b' '),
-            b'F' => {
-                out.num(i64::from(tm.tm_year) + 1900, 4, b'0');
-                out.push(b"-");
-                out.num(i64::from(tm.tm_mon) + 1, 2, b'0');
-                out.push(b"-");
-                out.num(i64::from(tm.tm_mday), 2, b'0');
+            let k = src.len();
+            let width_k = width.max(k);
+            let d = src.iter().take_while(|b| b.is_ascii_digit()).count();
+            let mut width = width_k;
+            if tm.tm_year < -1900 {
+                buf[l] = b'-';
+                l += 1;
+                width -= 1;
+            } else if plus && d + (width - k) >= (if wspec == b'C' { 3 } else { 5 }) {
+                buf[l] = b'+';
+                l += 1;
+                width -= 1;
             }
-            b'H' => out.num(i64::from(tm.tm_hour), 2, b'0'),
-            b'I' => {
-                let h = tm.tm_hour % 12;
-                out.num(i64::from(if h == 0 { 12 } else { h }), 2, b'0');
-            }
-            b'j' => out.num(i64::from(tm.tm_yday) + 1, 3, b'0'),
-            b'k' => out.num(i64::from(tm.tm_hour), 2, b' '),
-            b'l' => {
-                let h = tm.tm_hour % 12;
-                out.num(i64::from(if h == 0 { 12 } else { h }), 2, b' ');
-            }
-            b'm' => out.num(i64::from(tm.tm_mon) + 1, 2, b'0'),
-            b'M' => out.num(i64::from(tm.tm_min), 2, b'0'),
-            b'n' => out.push(b"\n"),
-            b'p' => out.push(if tm.tm_hour < 12 { b"AM" } else { b"PM" }),
-            b'P' => out.push(if tm.tm_hour < 12 { b"am" } else { b"pm" }),
-            b'r' => {
-                let h = tm.tm_hour % 12;
-                out.num(i64::from(if h == 0 { 12 } else { h }), 2, b'0');
-                out.push(b":");
-                out.num(i64::from(tm.tm_min), 2, b'0');
-                out.push(b":");
-                out.num(i64::from(tm.tm_sec), 2, b'0');
-                out.push(if tm.tm_hour < 12 { b" AM" } else { b" PM" });
-            }
-            b'R' => {
-                out.num(i64::from(tm.tm_hour), 2, b'0');
-                out.push(b":");
-                out.num(i64::from(tm.tm_min), 2, b'0');
-            }
-            b's' => out.num(tm_to_secs(tm), 1, b'0'),
-            b'S' => out.num(i64::from(tm.tm_sec), 2, b'0'),
-            b't' => out.push(b"\t"),
-            b'T' => {
-                out.num(i64::from(tm.tm_hour), 2, b'0');
-                out.push(b":");
-                out.num(i64::from(tm.tm_min), 2, b'0');
-                out.push(b":");
-                out.num(i64::from(tm.tm_sec), 2, b'0');
-            }
-            b'u' => out.num(
-                i64::from(if tm.tm_wday == 0 { 7 } else { tm.tm_wday }),
-                1,
-                b'0',
-            ),
-            b'w' => out.num(i64::from(tm.tm_wday), 1, b'0'),
-            b'x' => {
-                out.num(i64::from(tm.tm_mon) + 1, 2, b'0');
-                out.push(b"/");
-                out.num(i64::from(tm.tm_mday), 2, b'0');
-                out.push(b"/");
-                out.num((i64::from(tm.tm_year) + 1900).rem_euclid(100), 2, b'0');
-            }
-            b'X' => {
-                out.num(i64::from(tm.tm_hour), 2, b'0');
-                out.push(b":");
-                out.num(i64::from(tm.tm_min), 2, b'0');
-                out.push(b":");
-                out.num(i64::from(tm.tm_sec), 2, b'0');
-            }
-            b'y' => out.num((i64::from(tm.tm_year) + 1900).rem_euclid(100), 2, b'0'),
-            b'Y' => out.num(i64::from(tm.tm_year) + 1900, 1, b'0'),
-            b'z' => out.push(b"+0000"),
-            b'Z' => out.push(b"UTC"),
-            b'%' => out.push(b"%"),
-            // Unknown spec: emit verbatim (glibc/musl behavior).
-            other => {
-                out.push(b"%");
-                out.push(&[other]);
+            while width > k && l < n {
+                buf[l] = b'0';
+                l += 1;
+                width -= 1;
             }
         }
+        let k = src.len().min(n - l);
+        buf[l..l + k].copy_from_slice(&src[..k]);
+        l += k;
     }
-    if out.overflow {
-        return 0;
+    if n > 0 {
+        if l >= n {
+            l = n - 1;
+        }
+        buf[l] = 0;
     }
-    let n = out.pos;
-    w[n] = 0;
-    n
+    0
 }
 
 #[cfg(test)]
