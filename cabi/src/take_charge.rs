@@ -471,6 +471,12 @@ alias! {
     __res_send => steelc_res_send;
     dn_expand => steelc_dn_expand;
     __dn_expand => steelc_dn_expand;
+    getifaddrs => steelc_getifaddrs;
+    freeifaddrs => steelc_freeifaddrs;
+    if_nametoindex => steelc_if_nametoindex;
+    if_indextoname => steelc_if_indextoname;
+    if_nameindex => steelc_if_nameindex;
+    if_freenameindex => steelc_if_freenameindex;
     _pthread_cleanup_push => _steelc_pthread_cleanup_push;
     _pthread_cleanup_pop => _steelc_pthread_cleanup_pop;
 }

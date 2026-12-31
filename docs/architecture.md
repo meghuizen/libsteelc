@@ -15,7 +15,9 @@ package, never part of libc.so.
 
 - cabi contains no logic: every export delegates. Audit = cabi vs the abi symbol list.
 - Components do not import each other, except named edges
-  (thread -> sys, stdio -> thread). stdio buffers default to the pipe
+  (thread -> sys, stdio -> thread, dns -> net: getaddrinfo's
+  `%interface` scope ids and getnameinfo's scope names resolve through
+  if_nametoindex/if_indextoname). stdio buffers default to the pipe
   capacity (64 KiB) with writev/readv coalescing — a shell-pipeline
   filter pays one syscall per pipe-full, not per line — and offers an
   opt-in lossless async writer (ring + flusher thread) so a slow peer

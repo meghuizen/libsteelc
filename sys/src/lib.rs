@@ -527,6 +527,48 @@ pub unsafe fn sendto(
     }
 }
 
+/// Netlink socket constants and the NETLINK_ROUTE socket helper used by
+/// the interface enumeration in steelc-net (getifaddrs/if_nameindex).
+pub mod netlink {
+    /// AF_NETLINK.
+    pub const AF_NETLINK: i32 = 16;
+    /// NETLINK_ROUTE protocol (rtnetlink).
+    pub const NETLINK_ROUTE: i32 = 0;
+    /// SOCK_RAW.
+    pub const SOCK_RAW: i32 = 3;
+    /// SOCK_CLOEXEC.
+    pub const SOCK_CLOEXEC: i32 = 0x80000;
+    /// MSG_DONTWAIT: dump replies are queued synchronously; a blocking
+    /// read on a misbehaving socket would hang forever (musl's choice).
+    pub const MSG_DONTWAIT: i32 = 0x40;
+    /// MSG_PEEK.
+    pub const MSG_PEEK: i32 = 2;
+    /// MSG_TRUNC: return the real datagram length even when the buffer
+    /// is smaller (sizing probe).
+    pub const MSG_TRUNC: i32 = 0x20;
+
+    /// Open a NETLINK_ROUTE socket, bound with nl_pid 0 (the kernel
+    /// assigns the port id) and no multicast groups. Returns the fd or
+    /// -errno.
+    pub fn route_socket() -> isize {
+        let fd = super::socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+        if fd < 0 {
+            return fd;
+        }
+        // struct sockaddr_nl: nl_family u16, pad u16, nl_pid u32,
+        // nl_groups u32 — 12 bytes, all but the family zero.
+        let mut snl = [0u8; 12];
+        snl[0..2].copy_from_slice(&(AF_NETLINK as u16).to_ne_bytes());
+        // SAFETY: snl is a valid sockaddr_nl of 12 bytes.
+        let r = unsafe { super::bind(fd as i32, snl.as_ptr(), snl.len()) };
+        if r < 0 {
+            super::close(fd);
+            return r;
+        }
+        fd
+    }
+}
+
 /// rt_sigaction(2); sigsetsize fixed at 8 (Linux sigset).
 ///
 /// # Safety

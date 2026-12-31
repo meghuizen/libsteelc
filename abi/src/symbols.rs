@@ -347,6 +347,18 @@ pub const NETDB_FAMILY: &[&str] = &[
     "dn_expand",
 ];
 
+/// Interface enumeration family (steelc-net): getifaddrs and the
+/// if_nameindex API over an rtnetlink dump; if_nametoindex and
+/// if_indextoname via SIOCGIFINDEX/SIOCGIFNAME on a dummy socket.
+pub const IFADDRS_FAMILY: &[&str] = &[
+    "getifaddrs",
+    "freeifaddrs",
+    "if_nametoindex",
+    "if_indextoname",
+    "if_nameindex",
+    "if_freenameindex",
+];
+
 /// time.h family.
 pub const TIME_FAMILY: &[&str] = &[
     "time",

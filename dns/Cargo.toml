@@ -9,6 +9,7 @@ license.workspace = true
 steelc-alloc = { path = "../alloc" }
 steelc-sys = { path = "../sys" }
 steelc-cstd = { path = "../cstd" }
+steelc-net = { path = "../net" }
 
 [lints]
 workspace = true

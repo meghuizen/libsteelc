@@ -1,9 +1,13 @@
 [package]
 name = "steelc-net"
-description = "socket passthrough, resolver, getaddrinfo"
+description = "network interface enumeration: rtnetlink dump parsing, getifaddrs, if_* API"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+steelc-alloc = { path = "../alloc" }
+steelc-sys = { path = "../sys" }
 
 [lints]
 workspace = true
