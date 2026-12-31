@@ -50,7 +50,36 @@ fn run(desc: &str, mut c: Command) -> i32 {
 }
 
 /// Tier 1: the cheapest checks. TODO: affected-only via git diff -> crate map.
+/// Lesson-enforcement lint: a crate that defines real-named mem*/str*
+/// symbols must carry #![no_builtins], or LLVM may lower a loop inside
+/// them back into the very libcall being defined (observed: memset's
+/// byte tail became a jmp to memset — infinite self-recursion in the
+/// take-charge build). Cheap and textual on purpose: runs on every
+/// `cargo xtask check`.
+fn check_no_builtins() -> i32 {
+    // Crates that define or will define libcall-named symbols.
+    let roots = ["simdstr/src/lib.rs", "cabi/src/lib.rs"];
+    let mut bad = Vec::new();
+    for r in roots {
+        match std::fs::read_to_string(r) {
+            Ok(s) if s.contains("#![no_builtins]") => {}
+            _ => bad.push(r),
+        }
+    }
+    if bad.is_empty() {
+        return 0;
+    }
+    for r in bad {
+        eprintln!("check: {r} defines libcall symbols but lacks #![no_builtins] (see CLAUDE.md)");
+    }
+    1
+}
+
 fn check() -> i32 {
+    let code = check_no_builtins();
+    if code != 0 {
+        return code;
+    }
     let mut code = run("fmt", {
         let mut c = Command::new("cargo");
         c.args(["fmt", "--all", "--check"]);

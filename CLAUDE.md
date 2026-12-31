@@ -14,6 +14,11 @@ docs/testing.md + docs/inner-loop.md (proof), SECURITY.md (boundaries).
   unless explicitly designed as an opt-in mode and documented in SECURITY.md.
 - Dependencies: MIT or dual-with-MIT, otherwise cargo-deny fails. Prefer none.
 - Every new parser gets a fuzz target in fuzz/ the same day.
+- Loads past a proven length: ALIGNED only (never cross a page). Any crate
+  defining a mem*/str* symbol carries `#![no_builtins]` (LLVM turns loops
+  back into libcalls — self-recursion). Enforced by `cargo xtask check`.
+- Both-inputs-untrusted routines need a proven worst-case bound (two-way
+  strstr, heap-based qsort, Pike-VM regex); quadratic blowup = rejected.
 
 ## Workflow
 
