@@ -80,7 +80,12 @@ pub unsafe extern "C" fn steelc_writev(fd: c_int, iov: *const IoVec, cnt: c_int)
 /// # Safety
 /// As readv.
 #[no_mangle]
-pub unsafe extern "C" fn steelc_preadv(fd: c_int, iov: *const IoVec, cnt: c_int, off: i64) -> isize {
+pub unsafe extern "C" fn steelc_preadv(
+    fd: c_int,
+    iov: *const IoVec,
+    cnt: c_int,
+    off: i64,
+) -> isize {
     // SAFETY: caller contract.
     ret_ssize(unsafe { steelc_sys::preadv(fd, iov, cnt as usize, off) })
 }
@@ -330,9 +335,17 @@ pub extern "C" fn steelc_lockf(fd: c_int, op: c_int, size: i64) -> c_int {
             if op == F_ULOCK {
                 l.l_type = F_UNLCK;
             }
-            ret(steelc_sys::fcntl(fd, F_SETLK, &mut l as *mut Flock as usize))
+            ret(steelc_sys::fcntl(
+                fd,
+                F_SETLK,
+                &mut l as *mut Flock as usize,
+            ))
         }
-        F_LOCK => ret(steelc_sys::fcntl(fd, F_SETLKW, &mut l as *mut Flock as usize)),
+        F_LOCK => ret(steelc_sys::fcntl(
+            fd,
+            F_SETLKW,
+            &mut l as *mut Flock as usize,
+        )),
         _ => {
             steelc_rt::errno::set(err::EINVAL);
             -1

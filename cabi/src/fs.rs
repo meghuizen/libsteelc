@@ -163,9 +163,7 @@ pub unsafe extern "C" fn steelc_symlinkat(target: *const u8, fd: c_int, link: *c
 #[no_mangle]
 pub unsafe extern "C" fn steelc_readlink(path: *const u8, buf: *mut c_char, n: usize) -> isize {
     // SAFETY: caller contract.
-    crate::errno::set_errno_neg(unsafe {
-        steelc_sys::readlinkat(AT_FDCWD, path, buf.cast(), n)
-    })
+    crate::errno::set_errno_neg(unsafe { steelc_sys::readlinkat(AT_FDCWD, path, buf.cast(), n) })
 }
 
 /// readlinkat(2).

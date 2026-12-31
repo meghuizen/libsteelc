@@ -1909,7 +1909,13 @@ pub unsafe fn epoll_ctl(epfd: i32, op: i32, fd: i32, ev: *mut u8) -> isize {
 /// # Safety
 /// `ev` valid for `cnt` epoll_event entries; `sigs` NULL or an 8-byte
 /// sigset.
-pub unsafe fn epoll_pwait(epfd: i32, ev: *mut u8, cnt: i32, timeout: i32, sigs: *const u64) -> isize {
+pub unsafe fn epoll_pwait(
+    epfd: i32,
+    ev: *mut u8,
+    cnt: i32,
+    timeout: i32,
+    sigs: *const u64,
+) -> isize {
     // SAFETY: caller contract.
     unsafe {
         arch::syscall6(

@@ -198,7 +198,11 @@ pub struct StatVfs {
 pub fn statvfs_from_statfs(k: &StatFs) -> StatVfs {
     StatVfs {
         f_bsize: k.f_bsize,
-        f_frsize: if k.f_frsize != 0 { k.f_frsize } else { k.f_bsize },
+        f_frsize: if k.f_frsize != 0 {
+            k.f_frsize
+        } else {
+            k.f_bsize
+        },
         f_blocks: k.f_blocks,
         f_bfree: k.f_bfree,
         f_bavail: k.f_bavail,
