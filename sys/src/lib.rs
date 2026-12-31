@@ -2450,3 +2450,254 @@ pub unsafe fn memfd_create(name: *const u8, flags: u32) -> isize {
     // SAFETY: caller contract.
     unsafe { arch::syscall3(arch::nr::MEMFD_CREATE, name as usize, flags as usize, 0) }
 }
+
+// ---- POSIX message queues (mq_* syscalls; numbers differ per arch) ----
+
+/// mq_open(2). `name` is the kernel name (no leading '/').
+///
+/// # Safety
+/// `name` NUL-terminated; `attr` NULL or a valid struct mq_attr.
+pub unsafe fn mq_open(name: *const u8, flags: i32, mode: u32, attr: *const u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::MQ_OPEN,
+            name as usize,
+            flags as usize,
+            mode as usize,
+            attr as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// mq_unlink(2). `name` is the kernel name (no leading '/').
+///
+/// # Safety
+/// `name` NUL-terminated.
+pub unsafe fn mq_unlink(name: *const u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::MQ_UNLINK, name as usize, 0, 0) }
+}
+
+/// mq_timedsend(2). NULL `at` blocks without a deadline.
+///
+/// # Safety
+/// `msg` valid for `len`; `at` NULL or a valid timespec.
+pub unsafe fn mq_timedsend(
+    mqd: i32,
+    msg: *const u8,
+    len: usize,
+    prio: u32,
+    at: *const u8,
+) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::MQ_TIMEDSEND,
+            mqd as usize,
+            msg as usize,
+            len,
+            prio as usize,
+            at as usize,
+            0,
+        )
+    }
+}
+
+/// mq_timedreceive(2). NULL `at` blocks without a deadline.
+///
+/// # Safety
+/// `msg` valid for `len`; `prio` NULL or valid u32; `at` NULL or a
+/// valid timespec.
+pub unsafe fn mq_timedreceive(
+    mqd: i32,
+    msg: *mut u8,
+    len: usize,
+    prio: *mut u32,
+    at: *const u8,
+) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::MQ_TIMEDRECEIVE,
+            mqd as usize,
+            msg as usize,
+            len,
+            prio as usize,
+            at as usize,
+            0,
+        )
+    }
+}
+
+/// mq_notify(2).
+///
+/// # Safety
+/// `sev` NULL (removes the registration) or a valid struct sigevent.
+pub unsafe fn mq_notify(mqd: i32, sev: *const u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::MQ_NOTIFY, mqd as usize, sev as usize, 0) }
+}
+
+/// mq_getsetattr(2).
+///
+/// # Safety
+/// `new` NULL or a valid struct mq_attr; `old` NULL or a valid struct
+/// mq_attr the kernel writes.
+pub unsafe fn mq_getsetattr(mqd: i32, new: *const u8, old: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::MQ_GETSETATTR,
+            mqd as usize,
+            new as usize,
+            old as usize,
+        )
+    }
+}
+
+// ---- SysV IPC (direct syscalls on all tier A arches; IPC_64 == 0 on
+// x86_64/aarch64/riscv64, so ctl cmds pass through untouched) ----
+
+/// shmget(2).
+pub fn shmget(key: i32, size: usize, flag: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::SHMGET, key as usize, size, flag as usize) }
+}
+
+/// shmat(2) raw: returns the mapped address or -errno in the error window.
+///
+/// # Safety
+/// `addr` NULL or a valid attach address per the shmat contract.
+pub unsafe fn shmat(id: i32, addr: *const u8, flag: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::SHMAT, id as usize, addr as usize, flag as usize) }
+}
+
+/// shmdt(2).
+///
+/// # Safety
+/// `addr` a previous shmat return value.
+pub unsafe fn shmdt(addr: *const u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::SHMDT, addr as usize, 0, 0) }
+}
+
+/// shmctl(2).
+///
+/// # Safety
+/// `buf` NULL or a valid struct shmid_ds per cmd.
+pub unsafe fn shmctl(id: i32, cmd: i32, buf: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::SHMCTL, id as usize, cmd as usize, buf as usize) }
+}
+
+/// semget(2).
+pub fn semget(key: i32, n: i32, flag: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::SEMGET, key as usize, n as usize, flag as usize) }
+}
+
+/// semop(2).
+///
+/// # Safety
+/// `ops` valid for `n` struct sembuf entries.
+pub unsafe fn semop(id: i32, ops: *mut u8, n: usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::SEMOP, id as usize, ops as usize, n) }
+}
+
+/// semtimedop(2). NULL `ts` blocks without a deadline.
+///
+/// # Safety
+/// `ops` valid for `n` struct sembuf entries; `ts` NULL or a valid
+/// timespec.
+pub unsafe fn semtimedop(id: i32, ops: *mut u8, n: usize, ts: *const u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::SEMTIMEDOP,
+            id as usize,
+            ops as usize,
+            n,
+            ts as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// semctl(2). `arg` is the union semun slot passed through raw
+/// (register-compatible, as in musl's variadic shim).
+///
+/// # Safety
+/// `arg` per the cmd's contract.
+pub unsafe fn semctl(id: i32, num: i32, cmd: i32, arg: usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::SEMCTL,
+            id as usize,
+            num as usize,
+            cmd as usize,
+            arg,
+            0,
+            0,
+        )
+    }
+}
+
+/// msgget(2).
+pub fn msgget(key: i32, flag: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::MSGGET, key as usize, flag as usize, 0) }
+}
+
+/// msgsnd(2).
+///
+/// # Safety
+/// `msg` a valid msgbuf of `len` payload bytes.
+pub unsafe fn msgsnd(q: i32, msg: *const u8, len: usize, flag: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::MSGSND,
+            q as usize,
+            msg as usize,
+            len,
+            flag as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// msgrcv(2).
+///
+/// # Safety
+/// `msg` a valid msgbuf with room for `len` payload bytes.
+pub unsafe fn msgrcv(q: i32, msg: *mut u8, len: usize, ty: isize, flag: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::MSGRCV,
+            q as usize,
+            msg as usize,
+            len,
+            ty as usize,
+            flag as usize,
+            0,
+        )
+    }
+}
+
+/// msgctl(2).
+///
+/// # Safety
+/// `buf` NULL or a valid struct msqid_ds per cmd.
+pub unsafe fn msgctl(q: i32, cmd: i32, buf: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::MSGCTL, q as usize, cmd as usize, buf as usize) }
+}

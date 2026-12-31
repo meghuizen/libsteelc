@@ -309,6 +309,42 @@ pub mod nr {
     pub const MINCORE: usize = 27;
     /// memfd_create(2)
     pub const MEMFD_CREATE: usize = 319;
+    /// mq_open(2)
+    pub const MQ_OPEN: usize = 240;
+    /// mq_unlink(2)
+    pub const MQ_UNLINK: usize = 241;
+    /// mq_timedsend(2)
+    pub const MQ_TIMEDSEND: usize = 242;
+    /// mq_timedreceive(2)
+    pub const MQ_TIMEDRECEIVE: usize = 243;
+    /// mq_notify(2)
+    pub const MQ_NOTIFY: usize = 244;
+    /// mq_getsetattr(2)
+    pub const MQ_GETSETATTR: usize = 245;
+    /// shmget(2)
+    pub const SHMGET: usize = 29;
+    /// shmat(2)
+    pub const SHMAT: usize = 30;
+    /// shmctl(2)
+    pub const SHMCTL: usize = 31;
+    /// shmdt(2)
+    pub const SHMDT: usize = 67;
+    /// semget(2)
+    pub const SEMGET: usize = 64;
+    /// semop(2)
+    pub const SEMOP: usize = 65;
+    /// semctl(2)
+    pub const SEMCTL: usize = 66;
+    /// semtimedop(2)
+    pub const SEMTIMEDOP: usize = 220;
+    /// msgget(2)
+    pub const MSGGET: usize = 68;
+    /// msgsnd(2)
+    pub const MSGSND: usize = 69;
+    /// msgrcv(2)
+    pub const MSGRCV: usize = 70;
+    /// msgctl(2)
+    pub const MSGCTL: usize = 71;
 }
 
 /// The architecture thread pointer's user-visible identity: on x86-64 the

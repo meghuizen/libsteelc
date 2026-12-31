@@ -919,6 +919,12 @@ const LIBC_TEST_SUBSET: &[&str] = &[
     "pthread_cond",
     "pthread_tsd",
     "sem_init",
+    // SysV IPC roundtrips (fork + ftok + shm/sem/msg). The mqueue and
+    // crypt coverage lives in cabi/tests and cstd (upstream's crypt.c
+    // asserts the MD5 scheme we deliberately dropped, SECURITY.md).
+    "ipc_msg",
+    "ipc_sem",
+    "ipc_shm",
     "wcsstr",
     "wcstol",
     "strtod_simple",
