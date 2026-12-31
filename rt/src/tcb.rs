@@ -78,6 +78,11 @@ pub struct Tcb {
     /// rseq(2) area (registered best-effort at thread start; internal
     /// only, the musl ABI exports nothing rseq).
     pub rseq: RseqArea,
+    /// dlerror state, owned by steelc-ld (same per-thread model as errno:
+    /// rt only reserves the storage). Nonzero = a message is pending.
+    pub dl_err_pending: u32,
+    /// dlerror message buffer (NUL-terminated when pending).
+    pub dl_err_buf: [u8; 128],
     /// pthread TSD slots (PTHREAD_KEYS_MAX = 128, musl's constant). Only
     /// the owning thread touches them; kept last, it is the big field.
     pub tsd: [usize; 128],

@@ -1,9 +1,13 @@
 [package]
 name = "steelc-ld"
-description = "Dynamic linker: /lib/ld-musl-<arch>.so.1 (phase 3)"
+description = "Secure in-process dynamic loading: dlopen family over ET_DYN objects (phase 1); full ld.so interpreter is phase 2"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+steelc-sys = { path = "../sys" }
+steelc-rt = { path = "../rt" }
 
 [lints]
 workspace = true
