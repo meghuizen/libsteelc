@@ -22,8 +22,9 @@ pub mod nr {
     pub const CLOSE: usize = 57;
     /// wait4(2)
     pub const WAIT4: usize = 260;
-    /// clone(2)
+    /// set_tid_address(2)
     pub const SET_TID_ADDRESS: usize = 96;
+    /// clone(2)
     pub const CLONE: usize = 220;
     /// exit(2)
     pub const EXIT: usize = 93;

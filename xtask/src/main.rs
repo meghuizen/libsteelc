@@ -259,6 +259,63 @@ fn dist(rest: &[String]) -> i32 {
             }
         }
     }
+
+    // Take-charge artifact: the REAL musl symbol names (libc.a). Built
+    // separately so the hosted smoke artifact never carries colliding
+    // names, then proven by a freestanding smoke that uses malloc/printf/
+    // pthread_create/regcomp/__errno_location under their real names.
+    let mut c = Command::new("cargo");
+    c.args([
+        "rustc",
+        "-p",
+        "steelc-cabi",
+        "--release",
+        "--crate-type",
+        "staticlib",
+        "--features",
+        "take-charge",
+        "--target-dir",
+        "target/take-charge",
+        "--",
+        "-Cpanic=abort",
+    ]);
+    let code = run("staticlib (release, take-charge)", c);
+    if code != 0 {
+        return code;
+    }
+    let libc_a = format!("{lib_dir}/libc.a");
+    if let Err(e) = std::fs::copy("target/take-charge/release/libsteelc_cabi.a", &libc_a) {
+        eprintln!("dist: copy libc.a: {e}");
+        return 1;
+    }
+    eprintln!("dist: {libc_a}");
+    let tc = "target/steelc_takecharge";
+    let mut cc = Command::new("cc");
+    cc.args([
+        "-static",
+        "-nostdlib",
+        "-fPIE",
+        "tests/smoke/takecharge.c",
+        &libc_a,
+        "-o",
+        tc,
+    ]);
+    let code = run("cc takecharge (real symbol names, -nostdlib, -static)", cc);
+    if code != 0 {
+        return code;
+    }
+    eprintln!("== {tc} (run; expect exit 42)");
+    match Command::new(tc).status() {
+        Ok(s) if s.code() == Some(42) => {}
+        Ok(s) => {
+            eprintln!("takecharge test: wrong status {s:?}");
+            return 1;
+        }
+        Err(e) => {
+            eprintln!("takecharge test: failed to start: {e}");
+            return 1;
+        }
+    }
     0
 }
 

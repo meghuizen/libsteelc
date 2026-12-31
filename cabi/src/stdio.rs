@@ -6,7 +6,7 @@ use steelc_sys as sys;
 
 /// FILE* object symbol wrapper (const pointer, like musl's `stdin`).
 #[repr(transparent)]
-pub struct StdFilePtr(*mut File);
+pub struct StdFilePtr(pub *mut File);
 // SAFETY: the pointed-to File serializes itself.
 unsafe impl Sync for StdFilePtr {}
 
@@ -421,6 +421,30 @@ pub unsafe extern "C" fn steelc_fprintf(f: *mut File, fmt: *const u8, ap: ...) -
 pub unsafe extern "C" fn steelc_printf(fmt: *const u8, ap: ...) -> i32 {
     // SAFETY: caller contract; stdout is open.
     unsafe { steelc_vfprintf(steelc_stdout.0, fmt, ap) }
+}
+
+/// # Safety
+/// C contract of vprintf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_vprintf(fmt: *const u8, ap: VaList) -> i32 {
+    // SAFETY: caller contract; stdout is open.
+    unsafe { steelc_vfprintf(steelc_stdout.0, fmt, ap) }
+}
+
+/// # Safety
+/// C contract of vsprintf (unbounded destination — prefer vsnprintf).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_vsprintf(s: *mut u8, fmt: *const u8, ap: VaList) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_vsnprintf(s, usize::MAX, fmt, ap) }
+}
+
+/// # Safety
+/// C contract of vscanf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_vscanf(fmt: *const u8, ap: VaList) -> i32 {
+    // SAFETY: caller contract; stdin is open.
+    unsafe { steelc_vfscanf(steelc_stdin.0, fmt, ap) }
 }
 
 /// # Safety

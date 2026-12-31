@@ -25,6 +25,7 @@ steelc-galloc = { path = "../galloc" }
 # and the rt boot path (_start, exit). Off for cargo check/test, where the
 # host libc owns process start.
 freestanding = ["steelc-rt/boot"]
+take-charge = ["freestanding"]
 
 [lints]
 workspace = true

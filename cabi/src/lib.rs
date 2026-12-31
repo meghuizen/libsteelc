@@ -15,6 +15,8 @@ mod regex;
 mod stdio;
 mod stdlib;
 mod string;
+#[cfg(feature = "take-charge")]
+mod take_charge;
 
 /// Compiler-contract mem symbols (freestanding only): rustc/LLVM codegen
 /// emits calls to unprefixed memcpy/memset/memmove/memcmp; hosted links
