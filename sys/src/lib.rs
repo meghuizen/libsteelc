@@ -404,6 +404,27 @@ pub unsafe fn ppoll(fds: *mut u8, n: usize, ts: *const u8) -> isize {
     unsafe { arch::syscall6(arch::nr::PPOLL, fds as usize, n, ts as usize, 0, 8, 0) }
 }
 
+/// ppoll(2) with a signal mask (sigsetsize 8; NULL mask = plain poll
+/// semantics, NULL ts = infinite).
+///
+/// # Safety
+/// `fds` valid for `n` pollfd entries; `ts` NULL or a valid timespec
+/// the kernel may write back; `sigs` NULL or an 8-byte sigset.
+pub unsafe fn ppoll_mask(fds: *mut u8, n: usize, ts: *mut u8, sigs: *const u64) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::PPOLL,
+            fds as usize,
+            n,
+            ts as usize,
+            sigs as usize,
+            8,
+            0,
+        )
+    }
+}
+
 /// renameat2(2) with AT_FDCWD on both sides.
 ///
 /// # Safety
@@ -1278,4 +1299,832 @@ pub unsafe fn open_at(path: *const u8, flags: usize, mode: usize) -> i32 {
             0,
         ) as i32
     }
+}
+
+// ---------------------------------------------------------------------------
+// Filesystem / fd / event breadth (modern-first: *at syscalls are the
+// primitive on every arch; the classic names are layered above in cabi).
+// All raw: negative return = -errno, translation happens above.
+// ---------------------------------------------------------------------------
+
+/// openat(2) with an explicit directory fd. Returns fd or -errno.
+///
+/// # Safety
+/// `path` NUL-terminated.
+pub unsafe fn openat(dirfd: i32, path: *const u8, flags: usize, mode: usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::OPENAT,
+            dirfd as isize as usize,
+            path as usize,
+            flags,
+            mode,
+            0,
+            0,
+        )
+    }
+}
+
+/// pread64(2). Returns bytes read or -errno.
+///
+/// # Safety
+/// `buf` valid for `n` writable bytes.
+pub unsafe fn pread(fd: i32, buf: *mut u8, n: usize, off: i64) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::PREAD64,
+            fd as usize,
+            buf as usize,
+            n,
+            off as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// pwrite64(2). Returns bytes written or -errno.
+///
+/// # Safety
+/// `buf` valid for `n` readable bytes.
+pub unsafe fn pwrite(fd: i32, buf: *const u8, n: usize, off: i64) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::PWRITE64,
+            fd as usize,
+            buf as usize,
+            n,
+            off as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// preadv(2)/pwritev(2)/preadv2(2)/pwritev2(2): the positional vector
+/// I/O family. The kernel takes the offset split in two registers
+/// (low, high) on every arch, musl's convention.
+///
+/// # Safety
+/// Every iovec must describe memory of its stated length (writable for
+/// the read forms).
+pub unsafe fn preadv(fd: i32, iov: *const IoVec, cnt: usize, off: i64) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::PREADV,
+            fd as usize,
+            iov as usize,
+            cnt,
+            off as usize & 0xffff_ffff,
+            (off as u64 >> 32) as usize,
+            0,
+        )
+    }
+}
+
+/// pwritev(2).
+///
+/// # Safety
+/// As preadv (readable segments).
+pub unsafe fn pwritev(fd: i32, iov: *const IoVec, cnt: usize, off: i64) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::PWRITEV,
+            fd as usize,
+            iov as usize,
+            cnt,
+            off as usize & 0xffff_ffff,
+            (off as u64 >> 32) as usize,
+            0,
+        )
+    }
+}
+
+/// preadv2(2) with RWF_* flags (off == -1: current file position).
+///
+/// # Safety
+/// As preadv.
+pub unsafe fn preadv2(fd: i32, iov: *const IoVec, cnt: usize, off: i64, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::PREADV2,
+            fd as usize,
+            iov as usize,
+            cnt,
+            off as usize & 0xffff_ffff,
+            (off as u64 >> 32) as usize,
+            flags as usize,
+        )
+    }
+}
+
+/// pwritev2(2) with RWF_* flags (off == -1: current file position).
+///
+/// # Safety
+/// As pwritev.
+pub unsafe fn pwritev2(fd: i32, iov: *const IoVec, cnt: usize, off: i64, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::PWRITEV2,
+            fd as usize,
+            iov as usize,
+            cnt,
+            off as usize & 0xffff_ffff,
+            (off as u64 >> 32) as usize,
+            flags as usize,
+        )
+    }
+}
+
+/// dup(2): lowest free fd (musl uses SYS_dup too; it exists on every
+/// arch, 23 in the generic table).
+pub fn dup(fd: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::DUP, fd as usize, 0, 0) }
+}
+
+/// copy_file_range(2).
+///
+/// # Safety
+/// Offset pointers NULL or valid i64 cells.
+pub unsafe fn copy_file_range(
+    fd_in: i32,
+    off_in: *mut i64,
+    fd_out: i32,
+    off_out: *mut i64,
+    len: usize,
+    flags: u32,
+) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::COPY_FILE_RANGE,
+            fd_in as usize,
+            off_in as usize,
+            fd_out as usize,
+            off_out as usize,
+            len,
+            flags as usize,
+        )
+    }
+}
+
+/// sendfile(2).
+///
+/// # Safety
+/// `ofs` NULL or a valid i64 cell.
+pub unsafe fn sendfile(out_fd: i32, in_fd: i32, ofs: *mut i64, count: usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::SENDFILE,
+            out_fd as usize,
+            in_fd as usize,
+            ofs as usize,
+            count,
+            0,
+            0,
+        )
+    }
+}
+
+/// splice(2).
+///
+/// # Safety
+/// Offset pointers NULL or valid i64 cells.
+pub unsafe fn splice(
+    fd_in: i32,
+    off_in: *mut i64,
+    fd_out: i32,
+    off_out: *mut i64,
+    len: usize,
+    flags: u32,
+) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::SPLICE,
+            fd_in as usize,
+            off_in as usize,
+            fd_out as usize,
+            off_out as usize,
+            len,
+            flags as usize,
+        )
+    }
+}
+
+/// tee(2).
+pub fn tee(fd_in: i32, fd_out: i32, len: usize, flags: u32) -> isize {
+    // SAFETY: no pointers.
+    unsafe {
+        arch::syscall6(
+            arch::nr::TEE,
+            fd_in as usize,
+            fd_out as usize,
+            len,
+            flags as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// vmsplice(2).
+///
+/// # Safety
+/// Every iovec must describe readable memory of its length.
+pub unsafe fn vmsplice(fd: i32, iov: *const IoVec, cnt: usize, flags: u32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::VMSPLICE,
+            fd as usize,
+            iov as usize,
+            cnt,
+            flags as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// fadvise64(2). Argument order is (fd, off, len, advice) on all three
+/// of our arches (only arm/ppc swap it).
+pub fn fadvise(fd: i32, off: i64, len: i64, advice: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FADVISE64,
+            fd as usize,
+            off as usize,
+            len as usize,
+            advice as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// fallocate(2).
+pub fn fallocate(fd: i32, mode: i32, off: i64, len: i64) -> isize {
+    // SAFETY: no pointers.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FALLOCATE,
+            fd as usize,
+            mode as usize,
+            off as usize,
+            len as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// ftruncate(2).
+pub fn ftruncate(fd: i32, len: i64) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::FTRUNCATE, fd as usize, len as usize, 0) }
+}
+
+/// truncate(2).
+///
+/// # Safety
+/// `path` NUL-terminated.
+pub unsafe fn truncate(path: *const u8, len: i64) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::TRUNCATE, path as usize, len as usize, 0) }
+}
+
+/// faccessat(2): the flagless kernel primitive.
+///
+/// # Safety
+/// `path` NUL-terminated.
+pub unsafe fn faccessat(dirfd: i32, path: *const u8, amode: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::FACCESSAT,
+            dirfd as isize as usize,
+            path as usize,
+            amode as usize,
+        )
+    }
+}
+
+/// faccessat2(2) (flags: AT_EACCESS/AT_SYMLINK_NOFOLLOW; Linux 5.8+).
+///
+/// # Safety
+/// `path` NUL-terminated.
+pub unsafe fn faccessat2(dirfd: i32, path: *const u8, amode: i32, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FACCESSAT2,
+            dirfd as isize as usize,
+            path as usize,
+            amode as usize,
+            flags as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// mkdirat(2).
+///
+/// # Safety
+/// `path` NUL-terminated.
+pub unsafe fn mkdirat(dirfd: i32, path: *const u8, mode: u32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::MKDIRAT,
+            dirfd as isize as usize,
+            path as usize,
+            mode as usize,
+        )
+    }
+}
+
+/// unlinkat(2) (flags: AT_REMOVEDIR for rmdir semantics).
+///
+/// # Safety
+/// `path` NUL-terminated.
+pub unsafe fn unlinkat(dirfd: i32, path: *const u8, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::UNLINKAT,
+            dirfd as isize as usize,
+            path as usize,
+            flags as usize,
+        )
+    }
+}
+
+/// linkat(2).
+///
+/// # Safety
+/// Both paths NUL-terminated.
+pub unsafe fn linkat(ofd: i32, old: *const u8, nfd: i32, new: *const u8, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::LINKAT,
+            ofd as isize as usize,
+            old as usize,
+            nfd as isize as usize,
+            new as usize,
+            flags as usize,
+            0,
+        )
+    }
+}
+
+/// symlinkat(2).
+///
+/// # Safety
+/// Both paths NUL-terminated.
+pub unsafe fn symlinkat(target: *const u8, dirfd: i32, link: *const u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::SYMLINKAT,
+            target as usize,
+            dirfd as isize as usize,
+            link as usize,
+        )
+    }
+}
+
+/// readlinkat(2) with an explicit directory fd.
+///
+/// # Safety
+/// `path` NUL-terminated; `buf` valid for `n` bytes.
+pub unsafe fn readlinkat(dirfd: i32, path: *const u8, buf: *mut u8, n: usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::READLINKAT,
+            dirfd as isize as usize,
+            path as usize,
+            buf as usize,
+            n,
+            0,
+            0,
+        )
+    }
+}
+
+/// fchmod(2).
+pub fn fchmod(fd: i32, mode: u32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::FCHMOD, fd as usize, mode as usize, 0) }
+}
+
+/// fchmodat(2): the flagless kernel primitive.
+///
+/// # Safety
+/// `path` NUL-terminated.
+pub unsafe fn fchmodat(dirfd: i32, path: *const u8, mode: u32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::FCHMODAT,
+            dirfd as isize as usize,
+            path as usize,
+            mode as usize,
+        )
+    }
+}
+
+/// fchmodat2(2) (flags: AT_SYMLINK_NOFOLLOW; Linux 6.6+).
+///
+/// # Safety
+/// `path` NUL-terminated.
+pub unsafe fn fchmodat2(dirfd: i32, path: *const u8, mode: u32, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FCHMODAT2,
+            dirfd as isize as usize,
+            path as usize,
+            mode as usize,
+            flags as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// fchown(2).
+pub fn fchown(fd: i32, uid: u32, gid: u32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::FCHOWN, fd as usize, uid as usize, gid as usize) }
+}
+
+/// fchownat(2).
+///
+/// # Safety
+/// `path` NUL-terminated.
+pub unsafe fn fchownat(dirfd: i32, path: *const u8, uid: u32, gid: u32, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FCHOWNAT,
+            dirfd as isize as usize,
+            path as usize,
+            uid as usize,
+            gid as usize,
+            flags as usize,
+            0,
+        )
+    }
+}
+
+/// utimensat(2). `times` NULL means both-now.
+///
+/// # Safety
+/// `path` NULL (futimens form) or NUL-terminated; `times` NULL or two
+/// timespecs.
+pub unsafe fn utimensat(dirfd: i32, path: *const u8, times: *const u8, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::UTIMENSAT,
+            dirfd as isize as usize,
+            path as usize,
+            times as usize,
+            flags as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// mknodat(2).
+///
+/// # Safety
+/// `path` NUL-terminated.
+pub unsafe fn mknodat(dirfd: i32, path: *const u8, mode: u32, dev: u64) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::MKNODAT,
+            dirfd as isize as usize,
+            path as usize,
+            mode as usize,
+            dev as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// statfs(2).
+///
+/// # Safety
+/// `path` NUL-terminated; `buf` a valid struct statfs (120 bytes on
+/// our 64-bit arches, musl layout == kernel layout).
+pub unsafe fn statfs(path: *const u8, buf: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::STATFS, path as usize, buf as usize, 0) }
+}
+
+/// fstatfs(2).
+///
+/// # Safety
+/// `buf` a valid struct statfs.
+pub unsafe fn fstatfs(fd: i32, buf: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::FSTATFS, fd as usize, buf as usize, 0) }
+}
+
+/// sync(2).
+pub fn sync() {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::SYNC, 0, 0, 0) };
+}
+
+/// fsync(2).
+pub fn fsync(fd: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::FSYNC, fd as usize, 0, 0) }
+}
+
+/// fdatasync(2).
+pub fn fdatasync(fd: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::FDATASYNC, fd as usize, 0, 0) }
+}
+
+/// syncfs(2).
+pub fn syncfs(fd: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::SYNCFS, fd as usize, 0, 0) }
+}
+
+/// flock(2).
+pub fn flock(fd: i32, op: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::FLOCK, fd as usize, op as usize, 0) }
+}
+
+/// epoll_create1(2).
+pub fn epoll_create1(flags: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::EPOLL_CREATE1, flags as usize, 0, 0) }
+}
+
+/// epoll_ctl(2).
+///
+/// # Safety
+/// `ev` NULL (EPOLL_CTL_DEL) or a valid struct epoll_event.
+pub unsafe fn epoll_ctl(epfd: i32, op: i32, fd: i32, ev: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::EPOLL_CTL,
+            epfd as usize,
+            op as usize,
+            fd as usize,
+            ev as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// epoll_pwait(2); sigsetsize fixed at 8. `sigs` NULL = epoll_wait.
+///
+/// # Safety
+/// `ev` valid for `cnt` epoll_event entries; `sigs` NULL or an 8-byte
+/// sigset.
+pub unsafe fn epoll_pwait(epfd: i32, ev: *mut u8, cnt: i32, timeout: i32, sigs: *const u64) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::EPOLL_PWAIT,
+            epfd as usize,
+            ev as usize,
+            cnt as usize,
+            timeout as isize as usize,
+            sigs as usize,
+            8,
+        )
+    }
+}
+
+/// eventfd2(2).
+pub fn eventfd2(count: u32, flags: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::EVENTFD2, count as usize, flags as usize, 0) }
+}
+
+/// timerfd_create(2).
+pub fn timerfd_create(clockid: i32, flags: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe {
+        arch::syscall3(
+            arch::nr::TIMERFD_CREATE,
+            clockid as usize,
+            flags as usize,
+            0,
+        )
+    }
+}
+
+/// timerfd_settime(2).
+///
+/// # Safety
+/// `new` a valid struct itimerspec; `old` NULL or itimerspec storage.
+pub unsafe fn timerfd_settime(fd: i32, flags: i32, new: *const u8, old: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::TIMERFD_SETTIME,
+            fd as usize,
+            flags as usize,
+            new as usize,
+            old as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// timerfd_gettime(2).
+///
+/// # Safety
+/// `cur` is itimerspec storage.
+pub unsafe fn timerfd_gettime(fd: i32, cur: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::TIMERFD_GETTIME, fd as usize, cur as usize, 0) }
+}
+
+/// signalfd4(2); sigsetsize fixed at 8.
+///
+/// # Safety
+/// `sigs` a valid 8-byte sigset.
+pub unsafe fn signalfd4(fd: i32, sigs: *const u64, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::SIGNALFD4,
+            fd as isize as usize,
+            sigs as usize,
+            8,
+            flags as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// inotify_init1(2).
+pub fn inotify_init1(flags: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::INOTIFY_INIT1, flags as usize, 0, 0) }
+}
+
+/// inotify_add_watch(2).
+///
+/// # Safety
+/// `path` NUL-terminated.
+pub unsafe fn inotify_add_watch(fd: i32, path: *const u8, mask: u32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::INOTIFY_ADD_WATCH,
+            fd as usize,
+            path as usize,
+            mask as usize,
+        )
+    }
+}
+
+/// inotify_rm_watch(2).
+pub fn inotify_rm_watch(fd: i32, wd: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::INOTIFY_RM_WATCH, fd as usize, wd as usize, 0) }
+}
+
+/// pselect6(2). `ts` NULL = block; `sigs` NULL = keep the mask. The
+/// kernel's 6th argument is a (sigset*, size) pair, musl-style.
+///
+/// # Safety
+/// fd_set pointers NULL or valid for `n` bits (caller bounds `n`);
+/// `ts` NULL or a timespec the kernel may write back.
+pub unsafe fn pselect6(
+    n: i32,
+    rfds: *mut u8,
+    wfds: *mut u8,
+    efds: *mut u8,
+    ts: *mut u8,
+    sigs: *const u64,
+) -> isize {
+    let data = [sigs as usize, 8usize];
+    // SAFETY: caller contract; `data` outlives the call.
+    unsafe {
+        arch::syscall6(
+            arch::nr::PSELECT6,
+            n as usize,
+            rfds as usize,
+            wfds as usize,
+            efds as usize,
+            ts as usize,
+            data.as_ptr() as usize,
+        )
+    }
+}
+
+/// mremap(2).
+///
+/// # Safety
+/// mremap contract; `new_addr` only read with MREMAP_FIXED.
+pub unsafe fn mremap(
+    old: *mut u8,
+    old_len: usize,
+    new_len: usize,
+    flags: i32,
+    new_addr: *mut u8,
+) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::MREMAP,
+            old as usize,
+            old_len,
+            new_len,
+            flags as usize,
+            new_addr as usize,
+            0,
+        )
+    }
+}
+
+/// msync(2).
+///
+/// # Safety
+/// `addr..addr+len` a live mapping.
+pub unsafe fn msync(addr: *mut u8, len: usize, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::MSYNC, addr as usize, len, flags as usize) }
+}
+
+/// mlock(2).
+///
+/// # Safety
+/// `addr..addr+len` addressable.
+pub unsafe fn mlock(addr: *const u8, len: usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::MLOCK, addr as usize, len, 0) }
+}
+
+/// munlock(2).
+///
+/// # Safety
+/// As mlock.
+pub unsafe fn munlock(addr: *const u8, len: usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::MUNLOCK, addr as usize, len, 0) }
+}
+
+/// mlockall(2).
+pub fn mlockall(flags: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::MLOCKALL, flags as usize, 0, 0) }
+}
+
+/// munlockall(2).
+pub fn munlockall() -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::MUNLOCKALL, 0, 0, 0) }
+}
+
+/// mincore(2).
+///
+/// # Safety
+/// `vec` valid for ceil(len/page) bytes.
+pub unsafe fn mincore(addr: *mut u8, len: usize, vec: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::MINCORE, addr as usize, len, vec as usize) }
+}
+
+/// memfd_create(2).
+///
+/// # Safety
+/// `name` NUL-terminated.
+pub unsafe fn memfd_create(name: *const u8, flags: u32) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::MEMFD_CREATE, name as usize, flags as usize, 0) }
 }

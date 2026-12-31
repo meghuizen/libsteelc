@@ -5,6 +5,8 @@
 
 /// Linux errno values used by this crate's wrappers.
 pub mod err {
+    /// Permission denied.
+    pub const EACCES: i32 = 13;
     /// Out of memory.
     pub const ENOMEM: i32 = 12;
     /// Invalid argument.
@@ -17,6 +19,10 @@ pub mod err {
     pub const ENOTTY: i32 = 25;
     /// Result out of range.
     pub const ERANGE: i32 = 34;
+    /// Function not implemented (syscall missing on this kernel).
+    pub const ENOSYS: i32 = 38;
+    /// Operation not supported.
+    pub const EOPNOTSUPP: i32 = 95;
     /// Illegal byte sequence.
     pub const EILSEQ: i32 = 84;
 }

@@ -156,6 +156,116 @@ pub mod nr {
     pub const LSEEK: usize = 62;
     /// futex(2)
     pub const FUTEX: usize = 98;
+    /// pread64(2)
+    pub const PREAD64: usize = 67;
+    /// pwrite64(2)
+    pub const PWRITE64: usize = 68;
+    /// preadv(2)
+    pub const PREADV: usize = 69;
+    /// pwritev(2)
+    pub const PWRITEV: usize = 70;
+    /// preadv2(2)
+    pub const PREADV2: usize = 286;
+    /// pwritev2(2)
+    pub const PWRITEV2: usize = 287;
+    /// dup(2)
+    pub const DUP: usize = 23;
+    /// copy_file_range(2)
+    pub const COPY_FILE_RANGE: usize = 285;
+    /// sendfile(2)
+    pub const SENDFILE: usize = 71;
+    /// splice(2)
+    pub const SPLICE: usize = 76;
+    /// tee(2)
+    pub const TEE: usize = 77;
+    /// vmsplice(2)
+    pub const VMSPLICE: usize = 75;
+    /// fadvise64(2)
+    pub const FADVISE64: usize = 223;
+    /// fallocate(2)
+    pub const FALLOCATE: usize = 47;
+    /// ftruncate(2)
+    pub const FTRUNCATE: usize = 46;
+    /// truncate(2)
+    pub const TRUNCATE: usize = 45;
+    /// faccessat(2)
+    pub const FACCESSAT: usize = 48;
+    /// faccessat2(2), Linux 5.8+
+    pub const FACCESSAT2: usize = 439;
+    /// mkdirat(2)
+    pub const MKDIRAT: usize = 34;
+    /// linkat(2)
+    pub const LINKAT: usize = 37;
+    /// symlinkat(2)
+    pub const SYMLINKAT: usize = 36;
+    /// fchmod(2)
+    pub const FCHMOD: usize = 52;
+    /// fchmodat(2)
+    pub const FCHMODAT: usize = 53;
+    /// fchmodat2(2), Linux 6.6+
+    pub const FCHMODAT2: usize = 452;
+    /// fchown(2)
+    pub const FCHOWN: usize = 55;
+    /// fchownat(2)
+    pub const FCHOWNAT: usize = 54;
+    /// utimensat(2)
+    pub const UTIMENSAT: usize = 88;
+    /// mknodat(2)
+    pub const MKNODAT: usize = 33;
+    /// statfs(2)
+    pub const STATFS: usize = 43;
+    /// fstatfs(2)
+    pub const FSTATFS: usize = 44;
+    /// sync(2)
+    pub const SYNC: usize = 81;
+    /// fsync(2)
+    pub const FSYNC: usize = 82;
+    /// fdatasync(2)
+    pub const FDATASYNC: usize = 83;
+    /// syncfs(2)
+    pub const SYNCFS: usize = 267;
+    /// flock(2)
+    pub const FLOCK: usize = 32;
+    /// epoll_create1(2)
+    pub const EPOLL_CREATE1: usize = 20;
+    /// epoll_ctl(2)
+    pub const EPOLL_CTL: usize = 21;
+    /// epoll_pwait(2)
+    pub const EPOLL_PWAIT: usize = 22;
+    /// eventfd2(2)
+    pub const EVENTFD2: usize = 19;
+    /// timerfd_create(2)
+    pub const TIMERFD_CREATE: usize = 85;
+    /// timerfd_settime(2)
+    pub const TIMERFD_SETTIME: usize = 86;
+    /// timerfd_gettime(2)
+    pub const TIMERFD_GETTIME: usize = 87;
+    /// signalfd4(2)
+    pub const SIGNALFD4: usize = 74;
+    /// inotify_init1(2)
+    pub const INOTIFY_INIT1: usize = 26;
+    /// inotify_add_watch(2)
+    pub const INOTIFY_ADD_WATCH: usize = 27;
+    /// inotify_rm_watch(2)
+    pub const INOTIFY_RM_WATCH: usize = 28;
+    /// pselect6(2)
+    pub const PSELECT6: usize = 72;
+    /// mremap(2)
+    pub const MREMAP: usize = 216;
+    /// msync(2)
+    pub const MSYNC: usize = 227;
+    /// mlock(2)
+    pub const MLOCK: usize = 228;
+    /// munlock(2)
+    pub const MUNLOCK: usize = 229;
+    /// mlockall(2)
+    pub const MLOCKALL: usize = 230;
+    /// munlockall(2)
+    pub const MUNLOCKALL: usize = 231;
+    /// mincore(2)
+    pub const MINCORE: usize = 232;
+    /// memfd_create(2)
+    pub const MEMFD_CREATE: usize = 279;
 }
 
 /// The architecture thread pointer (`tpidr_el0`). Used by the allocator as
