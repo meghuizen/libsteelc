@@ -26,6 +26,7 @@ pub mod mutex;
 pub mod once;
 pub mod pthread;
 pub mod rwlock;
+pub mod sem;
 pub mod spin;
 pub mod tsd;
 

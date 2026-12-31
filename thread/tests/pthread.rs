@@ -5,7 +5,8 @@ use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use steelc_thread::cond::Cond;
 use steelc_thread::mutex::Mutex;
 use steelc_thread::pthread::{self, Attr};
-use steelc_thread::{once, tsd, EBUSY};
+use steelc_thread::sem::{Sem, SEM_VALUE_MAX};
+use steelc_thread::{once, tsd, EAGAIN, EBUSY, EINVAL, ETIMEDOUT};
 
 extern "C" fn returns_arg_plus_one(arg: *mut u8) -> *mut u8 {
     (arg as usize + 1) as *mut u8
@@ -680,4 +681,68 @@ fn cleanup_handlers_lifo_on_exit() {
     );
     assert_eq!(unsafe { pthread::join(t, None) }, 0);
     assert_eq!(CLEANUP_TRACE.load(Ordering::Acquire), 21);
+}
+
+// --- semaphores -----------------------------------------------------------
+
+static SEM: Sem = unsafe { core::mem::transmute([0u8; 32]) };
+static SEM_TAKEN: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn sem_taker(_: *mut u8) -> *mut u8 {
+    assert_eq!(SEM.timedwait(None), 0);
+    SEM_TAKEN.fetch_add(1, Ordering::AcqRel);
+    core::ptr::null_mut()
+}
+
+#[test]
+fn sem_posts_release_exactly_that_many_waiters() {
+    // The zeroed envelope is a count-0 semaphore whose prv word says
+    // process-shared (musl's encoding) — this test rides the shared
+    // futex path on purpose.
+    let mut ts = [0usize; 3];
+    for t in &mut ts {
+        assert_eq!(
+            pthread::create(t, None, sem_taker, core::ptr::null_mut()),
+            0
+        );
+    }
+    for _ in 0..3 {
+        assert_eq!(SEM.post(), 0);
+    }
+    for t in ts {
+        assert_eq!(unsafe { pthread::join(t, None) }, 0);
+    }
+    assert_eq!(SEM_TAKEN.load(Ordering::Acquire), 3);
+    assert_eq!(SEM.getvalue(), 0, "all posts consumed");
+    assert_eq!(SEM.destroy(), 0);
+}
+
+#[test]
+fn sem_single_thread_contract() {
+    let mut s: Sem = unsafe { core::mem::transmute([0u8; 32]) };
+    assert_eq!(s.init(false, SEM_VALUE_MAX + 1), EINVAL);
+    assert_eq!(s.init(false, 1), 0);
+    let s = &s;
+    assert_eq!(s.trywait(), 0);
+    assert_eq!(s.getvalue(), 0);
+    assert_eq!(s.trywait(), EAGAIN);
+    // A deadline in the past times out instead of blocking.
+    assert_eq!(s.timedwait(Some(1)), ETIMEDOUT);
+    assert_eq!(s.post(), 0);
+    assert_eq!(s.getvalue(), 1);
+    assert_eq!(s.timedwait(Some(1)), 0, "nonzero count ignores deadline");
+    assert_eq!(s.destroy(), 0);
+}
+
+// --- attr getters ---------------------------------------------------------
+
+#[test]
+fn attr_getters_resolve_defaults() {
+    let mut a = Attr::defaults();
+    assert_eq!(a.effective_stack_size(), steelc_rt::thread::DEFAULT_STACK);
+    assert_eq!(a.effective_guard_size(), steelc_rt::thread::DEFAULT_GUARD);
+    a.stack_size = 1024 * 1024;
+    a.guard_size = 0;
+    assert_eq!(a.effective_stack_size(), 1024 * 1024);
+    assert_eq!(a.effective_guard_size(), 0);
 }

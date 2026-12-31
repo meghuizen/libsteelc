@@ -47,10 +47,15 @@ pub mod mman {
 
 pub use arch::{thread_ptr, trap};
 
-/// futex(2) operations (private: never shared across processes).
+/// futex(2) operations (private by default; the plain-numbered ops are
+/// the process-shared forms for PTHREAD_PROCESS_SHARED objects).
 pub mod futex {
+    /// FUTEX_PRIVATE_FLAG.
+    pub const PRIVATE: usize = 128;
     /// FUTEX_WAIT (0) | FUTEX_PRIVATE_FLAG (128)
     pub const WAIT_PRIVATE: usize = 128;
+    /// FUTEX_WAKE (shared form, for process-shared words).
+    pub const WAKE: usize = 1;
     /// FUTEX_WAKE | FUTEX_PRIVATE_FLAG
     pub const WAKE_PRIVATE: usize = 1 | 128;
     /// FUTEX_CMP_REQUEUE (4) | FUTEX_PRIVATE_FLAG
@@ -121,6 +126,24 @@ pub fn futex_wake(addr: &core::sync::atomic::AtomicU32, n: u32) -> isize {
             arch::nr::FUTEX,
             addr as *const _ as usize,
             futex::WAKE_PRIVATE,
+            n.min(i32::MAX as u32) as usize,
+            0,
+            0,
+            0,
+        )
+    }
+}
+
+/// futex(2) FUTEX_WAKE (shared): like `futex_wake` but reaches waiters in
+/// other processes — for PTHREAD_PROCESS_SHARED mutexes/semaphores whose
+/// word lives in shared memory.
+pub fn futex_wake_shared(addr: &core::sync::atomic::AtomicU32, n: u32) -> isize {
+    // SAFETY: addr is a live, aligned u32.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FUTEX,
+            addr as *const _ as usize,
+            futex::WAKE,
             n.min(i32::MAX as u32) as usize,
             0,
             0,
@@ -978,6 +1001,25 @@ pub const CLOCK_REALTIME: usize = 0;
 /// CLOCK_MONOTONIC id.
 pub const CLOCK_MONOTONIC: usize = 1;
 
+/// clock_gettime(2) into a caller-provided timespec. Returns 0 or -errno.
+///
+/// # Safety
+/// `ts` points at timespec storage (two words).
+pub unsafe fn clock_gettime(clock: usize, ts: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::CLOCK_GETTIME, clock, ts as usize, 0) }
+}
+
+/// nanosleep(2) with the full C contract: on -EINTR the kernel wrote the
+/// remaining time into `rem` (when non-null). Returns 0 or -errno.
+///
+/// # Safety
+/// `req` is a valid timespec; `rem` is null or timespec storage.
+pub unsafe fn nanosleep_ts(req: *const u8, rem: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::NANOSLEEP, req as usize, rem as usize, 0) }
+}
+
 /// clock_gettime(2); returns nanoseconds since the clock's epoch, or a
 /// negative errno.
 pub fn clock_gettime_ns(clock: usize) -> i64 {
@@ -999,11 +1041,36 @@ pub fn futex_wait_abstime(
     abs_ns: i64,
     realtime: bool,
 ) -> isize {
+    futex_wait_abstime_op(addr, expected, abs_ns, realtime, true)
+}
+
+/// `futex_wait_abstime` without FUTEX_PRIVATE_FLAG: for
+/// PTHREAD_PROCESS_SHARED words, where the waker may be another process.
+pub fn futex_wait_abstime_shared(
+    addr: &core::sync::atomic::AtomicU32,
+    expected: u32,
+    abs_ns: i64,
+    realtime: bool,
+) -> isize {
+    futex_wait_abstime_op(addr, expected, abs_ns, realtime, false)
+}
+
+fn futex_wait_abstime_op(
+    addr: &core::sync::atomic::AtomicU32,
+    expected: u32,
+    abs_ns: i64,
+    realtime: bool,
+    private: bool,
+) -> isize {
     let ts = [
         (abs_ns / 1_000_000_000) as usize,
         (abs_ns % 1_000_000_000) as usize,
     ];
-    let mut op = futex::WAIT_BITSET_PRIVATE;
+    let mut op = if private {
+        futex::WAIT_BITSET_PRIVATE
+    } else {
+        futex::WAIT_BITSET_PRIVATE & !futex::PRIVATE
+    };
     if realtime {
         op |= futex::CLOCK_REALTIME;
     }
@@ -1061,15 +1128,21 @@ pub unsafe fn set_robust_list(head: *mut usize) -> isize {
 
 /// futex(2) FUTEX_LOCK_PI: kernel-arbitrated priority-inheriting lock,
 /// optionally bounded by an absolute CLOCK_REALTIME deadline in ns.
+/// `shared` drops FUTEX_PRIVATE_FLAG for PTHREAD_PROCESS_SHARED words.
 /// Returns 0 (word now holds our tid, possibly with flag bits) or -errno.
-pub fn futex_lock_pi(addr: &core::sync::atomic::AtomicU32, abs_ns: Option<i64>) -> isize {
+pub fn futex_lock_pi(
+    addr: &core::sync::atomic::AtomicU32,
+    abs_ns: Option<i64>,
+    shared: bool,
+) -> isize {
     let ts = abs_ns.map(|ns| [(ns / 1_000_000_000) as usize, (ns % 1_000_000_000) as usize]);
+    let op = futex::LOCK_PI_PRIVATE & !if shared { futex::PRIVATE } else { 0 };
     // SAFETY: addr is a live, aligned u32; ts (when given) outlives the call.
     unsafe {
         arch::syscall6(
             arch::nr::FUTEX,
             addr as *const _ as usize,
-            futex::LOCK_PI_PRIVATE,
+            op,
             0,
             ts.as_ref().map_or(0, |t| t.as_ptr() as usize),
             0,
@@ -1080,36 +1153,18 @@ pub fn futex_lock_pi(addr: &core::sync::atomic::AtomicU32, abs_ns: Option<i64>) 
 
 /// futex(2) FUTEX_TRYLOCK_PI: like lock_pi but never blocks (-EAGAIN when
 /// held). Handles owner-died handoff, unlike a bare CAS.
-pub fn futex_trylock_pi(addr: &core::sync::atomic::AtomicU32) -> isize {
+pub fn futex_trylock_pi(addr: &core::sync::atomic::AtomicU32, shared: bool) -> isize {
+    let op = futex::TRYLOCK_PI_PRIVATE & !if shared { futex::PRIVATE } else { 0 };
     // SAFETY: addr is a live, aligned u32.
-    unsafe {
-        arch::syscall6(
-            arch::nr::FUTEX,
-            addr as *const _ as usize,
-            futex::TRYLOCK_PI_PRIVATE,
-            0,
-            0,
-            0,
-            0,
-        )
-    }
+    unsafe { arch::syscall6(arch::nr::FUTEX, addr as *const _ as usize, op, 0, 0, 0, 0) }
 }
 
 /// futex(2) FUTEX_UNLOCK_PI: release a PI lock the fast path could not
 /// (waiters present). Returns 0 or -errno.
-pub fn futex_unlock_pi(addr: &core::sync::atomic::AtomicU32) -> isize {
+pub fn futex_unlock_pi(addr: &core::sync::atomic::AtomicU32, shared: bool) -> isize {
+    let op = futex::UNLOCK_PI_PRIVATE & !if shared { futex::PRIVATE } else { 0 };
     // SAFETY: addr is a live, aligned u32.
-    unsafe {
-        arch::syscall6(
-            arch::nr::FUTEX,
-            addr as *const _ as usize,
-            futex::UNLOCK_PI_PRIVATE,
-            0,
-            0,
-            0,
-            0,
-        )
-    }
+    unsafe { arch::syscall6(arch::nr::FUTEX, addr as *const _ as usize, op, 0, 0, 0, 0) }
 }
 
 /// An iovec as writev/readv want it.

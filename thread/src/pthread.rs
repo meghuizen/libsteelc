@@ -34,6 +34,25 @@ impl Attr {
             _reserved: [0; 9],
         }
     }
+
+    /// The stack size a create with this attr would use (musl's getter
+    /// reports the default, never the 0 sentinel).
+    pub fn effective_stack_size(&self) -> usize {
+        if self.stack_size == 0 {
+            rtt::DEFAULT_STACK
+        } else {
+            self.stack_size
+        }
+    }
+
+    /// The guard size a create with this attr would use.
+    pub fn effective_guard_size(&self) -> usize {
+        if self.guard_size == usize::MAX {
+            rtt::DEFAULT_GUARD
+        } else {
+            self.guard_size
+        }
+    }
 }
 
 /// The start routine and its argument travel in a small heap carrier (the

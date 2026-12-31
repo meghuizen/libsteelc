@@ -121,8 +121,54 @@ pub unsafe extern "C" fn steelc_pthread_attr_setdetachstate(attr: *mut Attr, sta
 }
 
 /// # Safety
+/// C contract of pthread_attr_getstacksize.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_attr_getstacksize(
+    attr: *const Attr,
+    size: *mut usize,
+) -> i32 {
+    if attr.is_null() || size.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: initialized attr and an out slot per contract.
+    unsafe { size.write((*attr).effective_stack_size()) };
+    0
+}
+
+/// # Safety
+/// C contract of pthread_attr_getguardsize.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_attr_getguardsize(
+    attr: *const Attr,
+    size: *mut usize,
+) -> i32 {
+    if attr.is_null() || size.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: initialized attr and an out slot per contract.
+    unsafe { size.write((*attr).effective_guard_size()) };
+    0
+}
+
+/// # Safety
+/// C contract of pthread_attr_getdetachstate.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_attr_getdetachstate(
+    attr: *const Attr,
+    state: *mut i32,
+) -> i32 {
+    if attr.is_null() || state.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: initialized attr and an out slot per contract.
+    unsafe { state.write((*attr).detach as i32) };
+    0
+}
+
+/// # Safety
 /// C contract of pthread_mutex_init; the mutexattr (an int holding the
-/// settype value) selects NORMAL/RECURSIVE/ERRORCHECK.
+/// type + ROBUST/PSHARED/PRIO_INHERIT flag bits) selects the behavior;
+/// Mutex::init validates it.
 #[no_mangle]
 pub unsafe extern "C" fn steelc_pthread_mutex_init(m: *mut Mutex, attr: *const u32) -> i32 {
     if m.is_null() {
@@ -130,9 +176,6 @@ pub unsafe extern "C" fn steelc_pthread_mutex_init(m: *mut Mutex, attr: *const u
     }
     // SAFETY: caller provides pthread_mutex_t storage and a valid attr.
     let typ = unsafe { attr.as_ref().map_or(0, |a| *a) };
-    if typ > 2 {
-        return EINVAL;
-    }
     // SAFETY: caller provides pthread_mutex_t storage.
     unsafe { (*m).init(typ) }
 }
@@ -165,6 +208,31 @@ pub unsafe extern "C" fn steelc_pthread_mutexattr_settype(attr: *mut u32, typ: i
     }
     // SAFETY: initialized attr per contract; keep the flag bits.
     unsafe { attr.write(*attr & !3 | typ as u32) };
+    0
+}
+
+/// # Safety
+/// C contract of pthread_mutexattr_gettype.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_mutexattr_gettype(attr: *const u32, typ: *mut i32) -> i32 {
+    if attr.is_null() || typ.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: initialized attr and an out slot per contract.
+    unsafe { typ.write((*attr & 3) as i32) };
+    0
+}
+
+/// # Safety
+/// C contract of pthread_mutexattr_setpshared (PTHREAD_PROCESS_PRIVATE 0
+/// / PTHREAD_PROCESS_SHARED 1).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_mutexattr_setpshared(attr: *mut u32, pshared: i32) -> i32 {
+    if attr.is_null() || !(0..=1).contains(&pshared) {
+        return EINVAL;
+    }
+    // SAFETY: initialized attr per contract.
+    unsafe { attr.write(*attr & !steelc_thread::mutex::PSHARED | (pshared as u32) << 5) };
     0
 }
 
