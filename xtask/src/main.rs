@@ -148,6 +148,9 @@ fn test(rest: &[String]) -> i32 {
 /// instruction baseline (bench/insn-baseline-<arch>.txt). Pass --target
 /// <triple> to bench against musl under qemu (wall time only there).
 fn bench(rest: &[String]) -> i32 {
+    if rest.iter().any(|a| a == "--libc") {
+        return bench_libc();
+    }
     let mut c = Command::new("cargo");
     let pkg = if rest.iter().any(|a| a == "--strto") {
         "steelc-strtobench"
@@ -165,6 +168,158 @@ fn bench(rest: &[String]) -> i32 {
     c.arg("--");
     c.args(rest.iter().filter(|a| *a == "--record" || *a == "--check"));
     run("mallocbench (release)", c)
+}
+
+/// Cross-libc micro-benchmark: builds tests/bench/libcbench.c once per
+/// available libc (steelc take-charge, host glibc, musl via musl-gcc when
+/// installed, relibc when vendor/relibc/sysroot exists) with identical
+/// flags (-O2 -fno-builtin -static) and prints a per-benchmark table of
+/// ns/op. Performance claims cite this output (CLAUDE.md rule).
+fn bench_libc() -> i32 {
+    let triple = host_triple();
+    let steelc_lib = format!("dist/{triple}/lib/libc.a");
+    let steelc_inc = format!("dist/{triple}/include");
+    if !std::path::Path::new(&steelc_lib).is_file() {
+        eprintln!("bench: {steelc_lib} missing; run `cargo xtask dist` first");
+        return 1;
+    }
+    let out = "target/libcbench";
+    std::fs::create_dir_all(out).expect("mkdir");
+    let src = "tests/bench/libcbench.c";
+    let common = ["-std=c99", "-D_POSIX_C_SOURCE=200809L", "-O2", "-fno-builtin", "-w"];
+
+    // (name, built binary path) for every libc that built successfully.
+    let mut bins: Vec<(String, String)> = Vec::new();
+
+    // steelc: our sysroot headers + take-charge libc.a.
+    {
+        let obj = format!("{out}/bench-steelc.o");
+        let bin = format!("{out}/bench-steelc");
+        let mut c = Command::new("cc");
+        c.args(common)
+            .args(["-nostdinc", "-ffreestanding"])
+            .arg(format!("-I{steelc_inc}"))
+            .args(["-c", src, "-o", &obj]);
+        let mut l = Command::new("cc");
+        l.args(["-static", "-nostdlib", "-fPIE"])
+            .arg(&obj)
+            .arg(&steelc_lib)
+            .args(["-o", &bin]);
+        if matches!(c.status(), Ok(s) if s.success()) && matches!(l.status(), Ok(s) if s.success())
+        {
+            bins.push(("steelc".into(), bin));
+        } else {
+            eprintln!("bench: steelc build failed");
+            return 1;
+        }
+    }
+
+    // Host glibc, same flags, -static.
+    {
+        let bin = format!("{out}/bench-glibc");
+        let mut c = Command::new("cc");
+        c.args(common).args(["-static", src, "-o", &bin]);
+        if matches!(c.status(), Ok(s) if s.success()) {
+            bins.push(("glibc".into(), bin));
+        } else {
+            eprintln!("bench: glibc build failed (skipping)");
+        }
+    }
+
+    // musl via musl-gcc, when installed.
+    {
+        let bin = format!("{out}/bench-musl");
+        let mut c = Command::new("musl-gcc");
+        c.args(common).args(["-static", src, "-o", &bin]);
+        if matches!(c.status(), Ok(s) if s.success()) {
+            bins.push(("musl".into(), bin));
+        }
+    }
+
+    // relibc: vendor sysroot (scripts/fetch-rust-libcs.sh + make all).
+    {
+        let sysroot = "vendor/relibc/sysroot".to_string();
+        let rl_lib = format!("{sysroot}/lib/libc.a");
+        let rl_inc = "vendor/relibc/target/x86_64-unknown-linux-gnu/include".to_string();
+        let crt0 = format!("{sysroot}/lib/crt0.o");
+        if std::path::Path::new(&rl_lib).is_file() {
+            let obj = format!("{out}/bench-relibc.o");
+            let bin = format!("{out}/bench-relibc");
+            let mut c = Command::new("cc");
+            c.args(common)
+                .args(["-nostdinc", "-ffreestanding"])
+                .arg(format!("-I{rl_inc}"))
+                .args(["-c", src, "-o", &obj]);
+            let mut l = Command::new("cc");
+            l.args(["-static", "-nostdlib", "-fPIE"]);
+            if std::path::Path::new(&crt0).is_file() {
+                l.arg(&crt0);
+                for extra in ["crti.o", "crtn.o"] {
+                    let p = format!("{sysroot}/lib/{extra}");
+                    if std::path::Path::new(&p).is_file() {
+                        l.arg(p);
+                    }
+                }
+            }
+            l.arg(&obj).arg(&rl_lib).args(["-o", &bin]);
+            if matches!(c.status(), Ok(s) if s.success())
+                && matches!(l.status(), Ok(s) if s.success())
+            {
+                bins.push(("relibc".into(), bin));
+            } else {
+                eprintln!("bench: relibc present but build failed (skipping)");
+            }
+        }
+    }
+
+    // Run each and collect impl,bench,size,ns rows.
+    let mut rows: Vec<(String, String, String, String)> = Vec::new();
+    for (name, bin) in &bins {
+        let outp = Command::new(bin).arg(name).output();
+        match outp {
+            Ok(o) if o.status.success() => {
+                for line in String::from_utf8_lossy(&o.stdout).lines() {
+                    let f: Vec<&str> = line.trim().split(',').collect();
+                    if f.len() == 4 {
+                        rows.push((f[0].into(), f[1].into(), f[2].into(), f[3].into()));
+                    }
+                }
+            }
+            _ => eprintln!("bench: running {name} failed (skipping its rows)"),
+        }
+    }
+    if rows.is_empty() {
+        eprintln!("bench: no results");
+        return 1;
+    }
+
+    // Pivot: benchmarks as rows, implementations as columns.
+    let impls: Vec<String> = bins.iter().map(|(n, _)| n.clone()).collect();
+    let mut keys: Vec<(String, String)> = Vec::new();
+    for (_, b, s, _) in &rows {
+        let k = (b.clone(), s.clone());
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    print!("{:<16} {:>8}", "bench (ns/op)", "size");
+    for i in &impls {
+        print!(" {i:>10}");
+    }
+    println!();
+    for (b, s) in &keys {
+        print!("{b:<16} {s:>8}");
+        for i in &impls {
+            let v = rows
+                .iter()
+                .find(|(ri, rb, rs, _)| ri == i && rb == b && rs == s)
+                .map(|(_, _, _, v)| v.as_str())
+                .unwrap_or("-");
+            print!(" {v:>10}");
+        }
+        println!();
+    }
+    0
 }
 
 /// Build the distributable artifacts: the standalone staticlib (interim
