@@ -81,7 +81,7 @@ mod tests {
             },
         ]);
         let tabs: &[&ExportTable] = &[&T];
-        assert_eq!(lookup(tabs, b"alpha"), Some(f1 as usize));
+        assert_eq!(lookup(tabs, b"alpha"), Some(f1 as *const () as usize));
         assert_eq!(lookup(tabs, b"beta"), Some(&raw const DATUM as usize));
         assert_eq!(lookup(tabs, b"gamma"), None);
     }

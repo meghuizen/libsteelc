@@ -45,7 +45,7 @@ pub const EHDR_SIZE: usize = 64;
 pub const PHDR_SIZE: usize = 56;
 
 /// The fields of a validated ELF header this loader needs.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ehdr {
     /// File offset of the program-header table.
     pub phoff: u64,
@@ -101,7 +101,7 @@ pub fn parse_ehdr(b: &[u8]) -> Result<Ehdr, DlError> {
 }
 
 /// One PT_LOAD mapping instruction (validated).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LoadSeg {
     /// Link-time vaddr.
     pub vaddr: usize,
@@ -116,7 +116,7 @@ pub struct LoadSeg {
 }
 
 /// The validated mapping plan for one object.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LoadPlan {
     /// PT_LOAD segments, ascending, non-overlapping page ranges.
     pub loads: [LoadSeg; MAX_SEGS],
@@ -391,7 +391,7 @@ mod tests {
         let (b, n) = cat(&[phdr(PT_LOAD, PF_R, 0x200, 0x300, 0x100, 0x100)]);
         assert_eq!(parse_phdrs(&b, n, PAGE), Err(DlError::BadSegments));
         // vaddr + memsz overflows.
-        let (b, n) = cat(&[phdr(PT_LOAD, PF_R | PF_W, 0, u64::MAX & !0xfff, 0x100, 0x2000)]);
+        let (b, n) = cat(&[phdr(PT_LOAD, PF_R | PF_W, 0, !0xfffu64, 0x100, 0x2000)]);
         assert_eq!(parse_phdrs(&b, n, PAGE), Err(DlError::BadSegments));
         // Span over the budget.
         let (b, n) = cat(&[

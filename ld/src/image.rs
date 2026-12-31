@@ -147,8 +147,8 @@ mod tests {
         let v = [seg];
         let im = img(&v);
         assert_eq!(im.read::<4>(0x1000), Some(*b"abc\0"));
-        assert!(im.read::<4>(0x100d).is_some());
-        assert!(im.read::<4>(0x100e).is_none()); // crosses the end
+        assert!(im.read::<4>(0x100c).is_some()); // last in-bounds 4-byte read
+        assert!(im.read::<4>(0x100d).is_none()); // crosses the end
         assert!(im.read::<4>(0xfff).is_none()); // before the start
         assert!(im.read::<1>(usize::MAX).is_none()); // overflow
         assert_eq!(im.cstr_len(0x1000, 16), Some(3));

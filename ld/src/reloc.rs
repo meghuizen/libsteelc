@@ -100,7 +100,7 @@ pub unsafe fn apply_table(
         return Ok(());
     }
     let ent = if with_addend { 24 } else { 16 };
-    if table.size % ent != 0 {
+    if !table.size.is_multiple_of(ent) {
         return Err(DlError::BadDynamic);
     }
     let n = table.size / ent;
@@ -156,11 +156,7 @@ pub unsafe fn apply_table(
 ///
 /// # Safety
 /// As [`apply_table`].
-pub unsafe fn apply_relr(
-    img: &Image<'_>,
-    bias: usize,
-    table: Table,
-) -> Result<(), DlError> {
+pub unsafe fn apply_relr(img: &Image<'_>, bias: usize, table: Table) -> Result<(), DlError> {
     if table.vaddr == 0 {
         return Ok(());
     }
@@ -325,8 +321,17 @@ mod tests {
         };
         let bias = with_img(&mut f, |img, bias| {
             // SAFETY: test buffers; targets validated inside.
-            unsafe { apply_table(img, &dyninfo(), bias, t, true, &FixedResolver(Resolution::NotFound)) }
-                .unwrap();
+            unsafe {
+                apply_table(
+                    img,
+                    &dyninfo(),
+                    bias,
+                    t,
+                    true,
+                    &FixedResolver(Resolution::NotFound),
+                )
+            }
+            .unwrap();
             bias
         });
         assert_eq!(rw_word(&f, RW + 16), bias + 0x1234);
@@ -335,13 +340,29 @@ mod tests {
     #[test]
     fn symbol_reloc_resolves() {
         let mut f = fx();
-        let ty = if r::GLOB_DAT != u32::MAX { r::GLOB_DAT } else { r::ABS };
+        let ty = if r::GLOB_DAT != u32::MAX {
+            r::GLOB_DAT
+        } else {
+            r::ABS
+        };
         put_rela(&mut f, 0, RW as u64 + 32, 1, ty, 8);
-        let t = Table { vaddr: RO, size: 24 };
+        let t = Table {
+            vaddr: RO,
+            size: 24,
+        };
         with_img(&mut f, |img, bias| {
             // SAFETY: as above.
-            unsafe { apply_table(img, &dyninfo(), bias, t, true, &FixedResolver(Resolution::Def(0xdead_0000))) }
-                .unwrap();
+            unsafe {
+                apply_table(
+                    img,
+                    &dyninfo(),
+                    bias,
+                    t,
+                    true,
+                    &FixedResolver(Resolution::Def(0xdead_0000)),
+                )
+            }
+            .unwrap();
         });
         assert_eq!(rw_word(&f, RW + 32), 0xdead_0008);
     }
@@ -351,11 +372,23 @@ mod tests {
         let mut f = fx();
         f.rw[40..48].copy_from_slice(&u64::MAX.to_le_bytes());
         put_rela(&mut f, 0, RW as u64 + 40, 1, r::ABS, 99);
-        let t = Table { vaddr: RO, size: 24 };
+        let t = Table {
+            vaddr: RO,
+            size: 24,
+        };
         with_img(&mut f, |img, bias| {
             // SAFETY: as above.
-            unsafe { apply_table(img, &dyninfo(), bias, t, true, &FixedResolver(Resolution::WeakZero)) }
-                .unwrap();
+            unsafe {
+                apply_table(
+                    img,
+                    &dyninfo(),
+                    bias,
+                    t,
+                    true,
+                    &FixedResolver(Resolution::WeakZero),
+                )
+            }
+            .unwrap();
         });
         assert_eq!(rw_word(&f, RW + 40), 0);
     }
@@ -364,11 +397,21 @@ mod tests {
     fn missing_symbol_is_hard_error() {
         let mut f = fx();
         put_rela(&mut f, 0, RW as u64 + 48, 1, r::ABS, 0);
-        let t = Table { vaddr: RO, size: 24 };
+        let t = Table {
+            vaddr: RO,
+            size: 24,
+        };
         with_img(&mut f, |img, bias| {
             // SAFETY: as above.
             let e = unsafe {
-                apply_table(img, &dyninfo(), bias, t, true, &FixedResolver(Resolution::NotFound))
+                apply_table(
+                    img,
+                    &dyninfo(),
+                    bias,
+                    t,
+                    true,
+                    &FixedResolver(Resolution::NotFound),
+                )
             };
             assert_eq!(e, Err(DlError::UndefinedSymbol));
         });
@@ -379,11 +422,21 @@ mod tests {
         let mut f = fx();
         // Target in the RO segment.
         put_rela(&mut f, 0, RO as u64 + 64, 0, r::RELATIVE, 0);
-        let t = Table { vaddr: RO, size: 24 };
+        let t = Table {
+            vaddr: RO,
+            size: 24,
+        };
         with_img(&mut f, |img, bias| {
             // SAFETY: as above (no write happens).
             let e = unsafe {
-                apply_table(img, &dyninfo(), bias, t, true, &FixedResolver(Resolution::NotFound))
+                apply_table(
+                    img,
+                    &dyninfo(),
+                    bias,
+                    t,
+                    true,
+                    &FixedResolver(Resolution::NotFound),
+                )
             };
             assert_eq!(e, Err(DlError::RelocBounds));
         });
@@ -392,7 +445,14 @@ mod tests {
         with_img(&mut f, |img, bias| {
             // SAFETY: as above.
             let e = unsafe {
-                apply_table(img, &dyninfo(), bias, t, true, &FixedResolver(Resolution::NotFound))
+                apply_table(
+                    img,
+                    &dyninfo(),
+                    bias,
+                    t,
+                    true,
+                    &FixedResolver(Resolution::NotFound),
+                )
             };
             assert_eq!(e, Err(DlError::RelocBounds));
         });
@@ -401,7 +461,14 @@ mod tests {
         with_img(&mut f, |img, bias| {
             // SAFETY: as above.
             let e = unsafe {
-                apply_table(img, &dyninfo(), bias, t, true, &FixedResolver(Resolution::NotFound))
+                apply_table(
+                    img,
+                    &dyninfo(),
+                    bias,
+                    t,
+                    true,
+                    &FixedResolver(Resolution::NotFound),
+                )
             };
             assert_eq!(e, Err(DlError::RelocBounds));
         });
@@ -411,11 +478,21 @@ mod tests {
     fn unsupported_types_refused_with_number() {
         let mut f = fx();
         put_rela(&mut f, 0, RW as u64 + 16, 1, r::IRELATIVE, 0);
-        let t = Table { vaddr: RO, size: 24 };
+        let t = Table {
+            vaddr: RO,
+            size: 24,
+        };
         with_img(&mut f, |img, bias| {
             // SAFETY: as above.
             let e = unsafe {
-                apply_table(img, &dyninfo(), bias, t, true, &FixedResolver(Resolution::Def(1)))
+                apply_table(
+                    img,
+                    &dyninfo(),
+                    bias,
+                    t,
+                    true,
+                    &FixedResolver(Resolution::Def(1)),
+                )
             };
             assert_eq!(e, Err(DlError::UnsupportedReloc(r::IRELATIVE)));
         });
@@ -424,7 +501,14 @@ mod tests {
         with_img(&mut f, |img, bias| {
             // SAFETY: as above.
             let e = unsafe {
-                apply_table(img, &dyninfo(), bias, t, true, &FixedResolver(Resolution::Def(1)))
+                apply_table(
+                    img,
+                    &dyninfo(),
+                    bias,
+                    t,
+                    true,
+                    &FixedResolver(Resolution::Def(1)),
+                )
             };
             assert_eq!(e, Err(DlError::UnsupportedReloc(r::TLS_LO)));
         });
@@ -438,13 +522,17 @@ mod tests {
             let off = 64 + i * 8;
             f.rw[off..off + 8].copy_from_slice(&(100 + i as u64).to_le_bytes());
         }
-        // RELR: address entry RW+64, then bitmap word covering the next
-        // three words (bits 1..3 -> offsets +8, +16).
+        // RELR: address entry RW+64 (where advances to RW+72), then a
+        // bitmap word: bit i (1-based after the marker) covers where+(i-1)*8,
+        // musl's decoding. Bits 1,2 -> RW+72, RW+80.
         let e0 = (RW + 64) as u64; // even: direct
-        let e1: u64 = ((1 << 1) | (1 << 2)) << 1 | 1; // bitmap: +8, +16
+        let e1: u64 = ((1 << 0) | (1 << 1)) << 1 | 1; // bitmap: +0, +8
         f.ro[0..8].copy_from_slice(&e0.to_le_bytes());
         f.ro[8..16].copy_from_slice(&e1.to_le_bytes());
-        let t = Table { vaddr: RO, size: 16 };
+        let t = Table {
+            vaddr: RO,
+            size: 16,
+        };
         let bias = with_img(&mut f, |img, bias| {
             // SAFETY: as above.
             unsafe { apply_relr(img, bias, t) }.unwrap();

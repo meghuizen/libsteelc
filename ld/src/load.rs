@@ -67,7 +67,14 @@ fn fstat_fd(fd: isize) -> Result<(u64, u64, u64), DlError> {
     let mut st = [0u8; 144];
     // SAFETY: empty NUL path + AT_EMPTY_PATH stats the fd itself; the
     // kernel writes at most sizeof(struct stat) <= 144 bytes.
-    let r = unsafe { sys::fstatat(fd as i32, b"\0".as_ptr(), st.as_mut_ptr(), AT_EMPTY_PATH) };
+    let r = unsafe {
+        sys::fstatat(
+            fd as i32,
+            c"".as_ptr().cast(),
+            st.as_mut_ptr(),
+            AT_EMPTY_PATH,
+        )
+    };
     if r < 0 {
         return Err(DlError::Open);
     }

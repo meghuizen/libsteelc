@@ -56,7 +56,7 @@ pub const LIBC_NAMES_ARCH: &[&[u8]] = &[
 
 /// Does `name` denote the libc the main program already is?
 pub fn is_libc_name(name: &[u8]) -> bool {
-    LIBC_NAMES.iter().any(|n| *n == name) || LIBC_NAMES_ARCH.iter().any(|n| *n == name)
+    LIBC_NAMES.contains(&name) || LIBC_NAMES_ARCH.contains(&name)
 }
 
 /// A NUL-terminated path buffer.

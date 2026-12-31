@@ -86,7 +86,7 @@ pub struct Table {
 }
 
 /// Everything the loader consumes from PT_DYNAMIC, validated.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DynInfo {
     /// String table vaddr.
     pub strtab: usize,
@@ -202,10 +202,8 @@ pub fn parse(img: &Image<'_>, vaddr: usize, size: usize) -> Result<DynInfo, DlEr
             DT_RUNPATH => d.runpath = u32::try_from(val).unwrap_or(u32::MAX),
             DT_SONAME => d.soname = u32::try_from(val).unwrap_or(u32::MAX),
             DT_TEXTREL => return Err(DlError::TextRel),
-            DT_FLAGS => {
-                if val as u64 & DF_TEXTREL != 0 {
-                    return Err(DlError::TextRel);
-                }
+            DT_FLAGS if val as u64 & DF_TEXTREL != 0 => {
+                return Err(DlError::TextRel);
             }
             _ => {}
         }
@@ -325,8 +323,15 @@ mod tests {
 
     #[test]
     fn missing_null_rejected() {
+        // An all-zero entry IS DT_NULL per the ELF spec, so zero padding
+        // terminates legitimately; the hostile case is a table that runs to
+        // the end of its capacity without ever terminating.
         let mut e = base_entries();
         e.pop(); // drop DT_NULL
+        const DT_DEBUG: i64 = 21; // ignored tag
+        while e.len() < 0x1000 / 16 {
+            e.push((DT_DEBUG, 0));
+        }
         assert_eq!(parse_built(&build(&e)), Err(DlError::BadDynamic));
     }
 

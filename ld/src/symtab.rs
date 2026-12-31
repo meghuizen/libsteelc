@@ -73,8 +73,7 @@ pub fn sym(img: &Image<'_>, d: &DynInfo, idx: usize) -> Result<Sym, DlError> {
         info: b[4],
         shndx: u16::from_le_bytes([b[6], b[7]]),
         value: u64::from_le_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]) as usize,
-        size: u64::from_le_bytes([b[16], b[17], b[18], b[19], b[20], b[21], b[22], b[23]])
-            as usize,
+        size: u64::from_le_bytes([b[16], b[17], b[18], b[19], b[20], b[21], b[22], b[23]]) as usize,
     })
 }
 
@@ -155,6 +154,8 @@ pub fn gnu_lookup(
     if idx < symoffset {
         return Ok(None); // empty bucket (or malformed: below symoffset)
     }
+    // idx is a chain cursor seeded from the bucket, not a loop counter.
+    #[allow(clippy::explicit_counter_loop)]
     for _ in 0..MAX_SYMS {
         let ch = img
             .u32(chains + (idx - symoffset) * 4)
@@ -188,7 +189,9 @@ pub fn sysv_lookup(
     let buckets = at + 8;
     let chains = buckets + nbucket * 4;
     let h = sysv_hash(needle) as usize;
-    let mut idx = img.u32(buckets + (h % nbucket) * 4).ok_or(DlError::BadDynamic)? as usize;
+    let mut idx = img
+        .u32(buckets + (h % nbucket) * 4)
+        .ok_or(DlError::BadDynamic)? as usize;
     for _ in 0..MAX_SYMS {
         if idx == 0 {
             return Ok(None); // STN_UNDEF ends the chain
@@ -207,11 +210,7 @@ pub fn sysv_lookup(
 
 /// Look `needle` up in this object (GNU hash preferred); only
 /// definitions (defined global/weak) are returned.
-pub fn lookup_def(
-    img: &Image<'_>,
-    d: &DynInfo,
-    needle: &[u8],
-) -> Result<Option<Sym>, DlError> {
+pub fn lookup_def(img: &Image<'_>, d: &DynInfo, needle: &[u8]) -> Result<Option<Sym>, DlError> {
     let hit = if d.gnu_hash != 0 {
         gnu_lookup(img, d, needle)?
     } else {
@@ -245,6 +244,8 @@ pub fn sym_count(img: &Image<'_>, d: &DynInfo) -> Result<usize, DlError> {
         return Ok(symoffset); // exports nothing hashed
     }
     let mut idx = max;
+    // idx is a chain cursor seeded from the highest bucket, not a counter.
+    #[allow(clippy::explicit_counter_loop)]
     for _ in 0..MAX_SYMS {
         let ch = img
             .u32(chains + (idx - symoffset) * 4)
@@ -297,21 +298,21 @@ mod tests {
         put_sym(&mut b, 0, 0, 0, 0, 0, 0);
         put_sym(&mut b, 1, 1, (STB_GLOBAL << 4) | 2, 10, 0x4000, 16); // foo
         put_sym(&mut b, 2, 5, (STB_WEAK << 4) | 1, 11, 0x5000, 8); // barbar
-        // SysV hash: nbucket=1, nchain=3; bucket0 -> 1 -> 2 -> 0.
+                                                                   // SysV hash: nbucket=1, nchain=3; bucket0 -> 1 -> 2 -> 0.
         put32(&mut b, SYSV, 1);
         put32(&mut b, SYSV + 4, 3);
         put32(&mut b, SYSV + 8, 1); // bucket 0
         put32(&mut b, SYSV + 12, 0); // chain[0]
         put32(&mut b, SYSV + 16, 2); // chain[1]
         put32(&mut b, SYSV + 20, 0); // chain[2]
-        // GNU hash: nbuckets=1, symoffset=1, bloom_size=1 (all ones).
+                                     // GNU hash: nbuckets=1, symoffset=1, bloom_size=1 (all ones).
         put32(&mut b, GNU, 1);
         put32(&mut b, GNU + 4, 1);
         put32(&mut b, GNU + 8, 1);
         put32(&mut b, GNU + 12, 0);
         put64(&mut b, GNU + 16, u64::MAX); // bloom
         put32(&mut b, GNU + 24, 1); // bucket -> first sym idx 1
-        // chains: [h(foo)&!1, h(barbar)|1]
+                                    // chains: [h(foo)&!1, h(barbar)|1]
         put32(&mut b, GNU + 28, gnu_hash(b"foo") & !1);
         put32(&mut b, GNU + 32, gnu_hash(b"barbar") | 1);
         Fixture { buf: b }
