@@ -845,7 +845,9 @@ extern "C" fn rob_w_dier(_: *mut u8) -> *mut u8 {
     ROB_W_HELD.store(1, Ordering::Release);
     // Give the claimer time to park on the lock, then die holding it:
     // the exit walk must wake the SLEEPING waiter with EOWNERDEAD.
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    // NB: never call host-libc (std) TLS-touching functions from a
+    // steelc-rt thread; the TP points at OUR TCB, not glibc's.
+    steelc_sys::nanosleep(50_000_000);
     pthread::exit(core::ptr::null_mut())
 }
 
