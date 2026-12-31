@@ -26,11 +26,11 @@ use steelc_sys as sys;
 #[derive(Clone, Copy)]
 pub struct AtforkHandlers {
     /// Runs in the parent before fork, LIFO.
-    pub prepare: Option<fn()>,
+    pub prepare: Option<extern "C" fn()>,
     /// Runs in the parent after fork, registration order.
-    pub parent: Option<fn()>,
+    pub parent: Option<extern "C" fn()>,
     /// Runs in the child after fork, registration order.
-    pub child: Option<fn()>,
+    pub child: Option<extern "C" fn()>,
 }
 
 const ATFORK_CAP: usize = 32;
@@ -52,7 +52,7 @@ pub fn atfork(h: AtforkHandlers) -> bool {
         ATFORK_LEN.fetch_sub(1, Ordering::AcqRel);
         return false;
     }
-    let f = |o: Option<fn()>| o.map_or(0, |f| f as usize);
+    let f = |o: Option<extern "C" fn()>| o.map_or(0, |f| f as usize);
     ATFORK[i][1].store(f(h.parent), Ordering::Relaxed);
     ATFORK[i][2].store(f(h.child), Ordering::Relaxed);
     // prepare last, Release: a fork racing this registration sees either
@@ -72,7 +72,7 @@ fn run_atfork(which: usize, reverse: bool) {
         let f = ATFORK[i][which].load(Ordering::Acquire);
         if f != 0 {
             // SAFETY: only `atfork` stores here, always a valid fn().
-            unsafe { core::mem::transmute::<usize, fn()>(f)() };
+            unsafe { core::mem::transmute::<usize, extern "C" fn()>(f)() };
         }
     }
 }

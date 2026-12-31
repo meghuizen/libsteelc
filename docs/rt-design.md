@@ -159,8 +159,19 @@ for correctness, only for distribution.
   arrays reversed, exit_group). Behind the rt `boot` feature; the dist
   staticlib carries it and `cargo xtask dist` gates on a freestanding
   -nostdlib C program booting with NO host libc (tests/smoke/boot.c, exit
-  42 via atexit ordering). Still TODO phase C: static-PIE self-reloc,
-  AT_SECURE decisions, vDSO parse, RELRO seal, ssp symbols
-  (__stack_chk_*), the pthread ABI surface, dlstart handoff for ld.
+  42 via atexit ordering). The pthread ABI surface core is DONE
+  (steelc-thread + cabi, interim steelc_ prefix): create/join/detach/exit/
+  self/equal + attrs (stack/guard/detachstate), NORMAL mutex (bounded spin
+  then 3-state futex), cond (sequence futex), once, TSD with destructors
+  via the rt exit hook, atfork. pthread_t = TCB pointer; _t types live
+  inside musl's typedef envelopes (sizes compile-time asserted). rt caches
+  retired default-geometry thread mappings (glibc stack-cache lesson;
+  stack pages MADV_DONTNEED'd so reuse sees kernel-zeroed memory). The
+  freestanding boot gate runs 4 threads over a contended mutex with no
+  host libc. Still TODO phase C: static-PIE self-reloc, AT_SECURE
+  decisions, vDSO parse, RELRO seal, ssp symbols (__stack_chk_*),
+  recursive/errorcheck mutexes, timedlock/timedwait + clocks,
+  rwlock/barrier/spinlock, FUTEX_REQUEUE broadcast, cancellation,
+  dlstart handoff for ld.
 - Per new arch: follow .claude/skills/add-architecture/SKILL.md — one Lanes
   impl, one sys arch module, one rt asm file, TLS row in the table above.

@@ -7,12 +7,19 @@
 //! with the TCB below) once compiled C TLS lands; today TP = &Tcb on all
 //! tier-A arches, which is correct for variant II and for our internal use.
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use steelc_sys as sys;
 
-/// Thread start function: receives the opaque argument, never returns
-/// through the runtime (the runtime exits the thread after it returns).
-pub type StartFn = fn(usize);
+/// Thread start function: receives the opaque argument; its return value
+/// becomes the thread's result (pthread_join's *retval).
+pub type StartFn = fn(usize) -> usize;
+
+/// detach_state: joinable, the default.
+pub const DT_JOINABLE: u32 = 0;
+/// detach_state: detached — the thread frees its own mapping on exit.
+pub const DT_DETACHED: u32 = 1;
+/// detach_state: the thread entered its exit path; detach is too late.
+pub const DT_EXITING: u32 = 2;
 
 /// Thread control block: musl-ABI head, libsteelc internals after it. The
 /// thread pointer register addresses this struct on rt-owned threads.
@@ -47,11 +54,19 @@ pub struct Tcb {
     pub start: Option<StartFn>,
     /// Opaque argument for `start`.
     pub arg: usize,
-    /// Detached: the thread frees its own mapping via `__unmapself`.
-    pub detached: bool,
+    /// `DT_JOINABLE` / `DT_DETACHED` / `DT_EXITING` (pthread_detach races
+    /// thread exit; the CAS on this word decides who cleans up).
+    pub detach_state: AtomicU32,
+    /// The start routine's return value (pthread_join's *retval).
+    pub retval: usize,
+    /// Intrusive link for the retired-mapping cache (rt::thread).
+    pub cache_next: AtomicUsize,
     /// rseq(2) area (registered best-effort at thread start; internal
     /// only, the musl ABI exports nothing rseq).
     pub rseq: RseqArea,
+    /// pthread TSD slots (PTHREAD_KEYS_MAX = 128, musl's constant). Only
+    /// the owning thread touches them; kept last, it is the big field.
+    pub tsd: [usize; 128],
 }
 
 /// 32-byte, 32-aligned rseq area (struct rseq, VER0).

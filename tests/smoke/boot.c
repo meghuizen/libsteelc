@@ -11,6 +11,19 @@ __attribute__((constructor)) static void ctor(void) { ctor_ran = 1; }
 
 static int handler_order;
 
+static steelc_pthread_mutex_t lock;
+static long counter;
+
+static void *bump(void *arg) {
+    (void)arg;
+    for (int i = 0; i < 4000; i++) {
+        steelc_pthread_mutex_lock(&lock);
+        counter++;
+        steelc_pthread_mutex_unlock(&lock);
+    }
+    return (void *)4000UL;
+}
+
 /* Registered first => runs last: the only way out with code 42. */
 static void last_handler(void) {
     if (handler_order == 1)
@@ -37,6 +50,20 @@ int main(int argc, char **argv, char **envp) {
     for (int i = 0; i < 5000; i++)
         if (z[i]) return 16;
     steelc_free(z);
+
+    /* pthreads, freestanding: created threads AND the main thread have
+     * steelc TCBs here, so the whole surface is live. */
+    if (steelc_pthread_mutex_init(&lock, 0)) return 19;
+    steelc_pthread_t t[4];
+    for (int i = 0; i < 4; i++)
+        if (steelc_pthread_create(&t[i], 0, bump, 0)) return 20;
+    for (int i = 0; i < 4; i++) {
+        void *r = 0;
+        if (steelc_pthread_join(t[i], &r)) return 21;
+        if ((unsigned long)r != 4000) return 22; /* each saw its own self */
+    }
+    if (counter != 16000) return 23;
+    if (!steelc_pthread_equal(steelc_pthread_self(), steelc_pthread_self())) return 24;
 
     if (steelc_atexit(last_handler)) return 17;
     if (steelc_atexit(first_handler)) return 18;

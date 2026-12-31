@@ -21,6 +21,7 @@ dependencies = [
  "steelc-rt",
  "steelc-simdstr",
  "steelc-sys",
+ "steelc-thread",
 ]
 
 [[package]]
@@ -70,6 +71,11 @@ version = "0.0.1"
 [[package]]
 name = "steelc-thread"
 version = "0.0.1"
+dependencies = [
+ "steelc-alloc",
+ "steelc-rt",
+ "steelc-sys",
+]
 
 [[package]]
 name = "steelc-verify"

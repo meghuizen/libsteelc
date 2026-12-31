@@ -17,15 +17,27 @@ fn push_digit(d: usize) {
 #[test]
 fn atfork_handler_ordering() {
     use steelc_rt::fork::{atfork, AtforkHandlers};
+    extern "C" fn p2() {
+        push_digit(2)
+    }
+    extern "C" fn p3() {
+        push_digit(3)
+    }
+    extern "C" fn p1() {
+        push_digit(1)
+    }
+    extern "C" fn p4() {
+        push_digit(4)
+    }
     assert!(atfork(AtforkHandlers {
-        prepare: Some(|| push_digit(2)), // registered first: prepare runs LAST (LIFO)
-        parent: Some(|| push_digit(3)),  // parent handlers run in registration order
-        child: Some(|| push_digit(1)),
+        prepare: Some(p2), // registered first: prepare runs LAST (LIFO)
+        parent: Some(p3),  // parent handlers run in registration order
+        child: Some(p1),
     }));
     assert!(atfork(AtforkHandlers {
-        prepare: Some(|| push_digit(1)),
-        parent: Some(|| push_digit(4)),
-        child: Some(|| push_digit(2)),
+        prepare: Some(p1),
+        parent: Some(p4),
+        child: Some(p2),
     }));
     let pid = fork();
     assert!(pid >= 0);

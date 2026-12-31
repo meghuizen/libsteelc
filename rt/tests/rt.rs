@@ -34,7 +34,7 @@ fn hwcaps_probe_runs() {
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 static ERRNO_OK: AtomicU32 = AtomicU32::new(0);
 
-fn worker(arg: usize) {
+fn worker(arg: usize) -> usize {
     // TP is our TCB here (CLONE_SETTLS): errno is real thread-local state.
     // SAFETY: rt-spawned thread.
     unsafe {
@@ -58,15 +58,16 @@ fn worker(arg: usize) {
         ERRNO_OK.fetch_add(1, Ordering::AcqRel);
     }
     COUNTER.fetch_add(1, Ordering::AcqRel);
+    arg * 2
 }
 
 #[test]
 fn spawn_join_errno_and_alloc() {
     let threads: Vec<_> = (1..=4)
-        .map(|i| spawn(worker, i, false).expect("spawn"))
+        .map(|i| (i, spawn(worker, i, false).expect("spawn")))
         .collect();
-    for t in threads {
-        t.join();
+    for (i, t) in threads {
+        assert_eq!(t.join(), i * 2, "join must return the start fn's result");
     }
     assert_eq!(COUNTER.load(Ordering::Acquire), 4);
     assert_eq!(
@@ -78,12 +79,13 @@ fn spawn_join_errno_and_alloc() {
 
 static HANDOFF: AtomicUsize = AtomicUsize::new(0);
 
-fn producer(_: usize) {
+fn producer(_: usize) -> usize {
     let p = steelc_alloc::malloc(512);
     assert!(!p.is_null());
     // SAFETY: 512 fresh bytes.
     unsafe { core::ptr::write_bytes(p, 0xA7, 512) };
     HANDOFF.store(p as usize, Ordering::Release);
+    0
 }
 
 #[test]
@@ -99,8 +101,9 @@ fn cross_thread_free_from_rt_thread() {
 
 static DETACHED_DONE: AtomicUsize = AtomicUsize::new(0);
 
-fn detached_worker(_: usize) {
+fn detached_worker(_: usize) -> usize {
     DETACHED_DONE.store(1, Ordering::Release);
+    0
 }
 
 #[test]
