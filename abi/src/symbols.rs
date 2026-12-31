@@ -411,6 +411,26 @@ pub const STDLIB_FAMILY: &[&str] = &[
     "setstate",
 ];
 
+/// Randomness surface (cabi/src/random.rs + the drand48 family in
+/// cabi/src/stdlib.rs). The arc4random trio is a post-musl-1.2.5
+/// extension (glibc 2.36+/BSD); everything else is in the musl dynsym.
+pub const RANDOM_FAMILY: &[&str] = &[
+    "arc4random",
+    "arc4random_buf",
+    "arc4random_uniform",
+    "getentropy",
+    "getrandom",
+    "drand48",
+    "erand48",
+    "lrand48",
+    "nrand48",
+    "mrand48",
+    "jrand48",
+    "srand48",
+    "seed48",
+    "lcong48",
+];
+
 /// unistd / process.
 pub const UNISTD_FAMILY: &[&str] = &[
     "write", "read", "close", "lseek", "getpid", "_exit", "abort", "open", "unlink",

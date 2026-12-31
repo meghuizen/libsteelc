@@ -108,6 +108,8 @@ pub fn exit_thread(retval: usize) -> ! {
         // SAFETY: set_exit_hook only stores valid fn().
         unsafe { core::mem::transmute::<usize, fn()>(hook)() };
     }
+    // Wipe and return this thread's CSPRNG states (key erasure at exit).
+    crate::random::thread_exit();
     // SAFETY: TCB is live; the CAS decides who cleans up.
     let prev = unsafe { (*tcb).detach_state.swap(DT_EXITING, Ordering::AcqRel) };
     if prev == DT_DETACHED {

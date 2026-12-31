@@ -370,3 +370,67 @@ pub unsafe extern "C" fn steelc_setstate(state: *mut u8) -> *mut u8 {
     // SAFETY: caller contract.
     unsafe { steelc_cstd::random::setstate(state) }
 }
+
+/// drand48(3).
+#[no_mangle]
+pub extern "C" fn steelc_drand48() -> f64 {
+    steelc_cstd::rand48::drand48()
+}
+
+/// # Safety
+/// `xi` points at 3 writable unsigned shorts (C contract of erand48).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_erand48(xi: *mut u16) -> f64 {
+    // SAFETY: caller contract.
+    steelc_cstd::rand48::erand48(unsafe { &mut *xi.cast::<[u16; 3]>() })
+}
+
+/// lrand48(3).
+#[no_mangle]
+pub extern "C" fn steelc_lrand48() -> i64 {
+    steelc_cstd::rand48::lrand48()
+}
+
+/// # Safety
+/// C contract of nrand48 (3 writable shorts).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_nrand48(xi: *mut u16) -> i64 {
+    // SAFETY: caller contract.
+    steelc_cstd::rand48::nrand48(unsafe { &mut *xi.cast::<[u16; 3]>() })
+}
+
+/// mrand48(3).
+#[no_mangle]
+pub extern "C" fn steelc_mrand48() -> i64 {
+    steelc_cstd::rand48::mrand48()
+}
+
+/// # Safety
+/// C contract of jrand48 (3 writable shorts).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_jrand48(xi: *mut u16) -> i64 {
+    // SAFETY: caller contract.
+    steelc_cstd::rand48::jrand48(unsafe { &mut *xi.cast::<[u16; 3]>() })
+}
+
+/// srand48(3).
+#[no_mangle]
+pub extern "C" fn steelc_srand48(seed: i64) {
+    steelc_cstd::rand48::srand48(seed)
+}
+
+/// # Safety
+/// C contract of seed48 (3 readable shorts; returns a static buffer).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_seed48(s: *mut u16) -> *mut u16 {
+    // SAFETY: caller contract.
+    steelc_cstd::rand48::seed48(unsafe { &*s.cast::<[u16; 3]>() })
+}
+
+/// # Safety
+/// C contract of lcong48 (7 readable shorts).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_lcong48(p: *mut u16) {
+    // SAFETY: caller contract.
+    steelc_cstd::rand48::lcong48(unsafe { &*p.cast::<[u16; 7]>() })
+}

@@ -83,6 +83,12 @@ pub struct Tcb {
     pub dl_err_pending: u32,
     /// dlerror message buffer (NUL-terminated when pending).
     pub dl_err_buf: [u8; 128],
+    /// Per-thread ChaCha20 CSPRNG state pointer (rt::random; 0 until
+    /// first use, released + wiped at thread exit).
+    pub rand_state: usize,
+    /// Per-thread vDSO getrandom opaque-state pointer (rt::random; 0
+    /// until first use, released at thread exit).
+    pub vg_state: usize,
     /// pthread TSD slots (PTHREAD_KEYS_MAX = 128, musl's constant). Only
     /// the owning thread touches them; kept last, it is the big field.
     pub tsd: [usize; 128],

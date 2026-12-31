@@ -117,13 +117,13 @@ pub fn shm_mapname(name: &[u8], buf: &mut [u8; NAME_MAX + 10]) -> Result<(), i32
 }
 
 /// Fill a template's X region with random alphanumerics. Entropy from
-/// getrandom(2) — never musl's clock mix (SECURITY.md: getrandom is
-/// the only entropy source in the libc).
+/// the kernel CSPRNG via the per-thread fast path (rt::random) — never
+/// musl's clock mix, and no syscall per name (SECURITY.md, Randomness).
 pub fn randname(xs: &mut [u8]) {
     const ALPHA: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     let mut rnd = [0u8; 16];
     let n = xs.len().min(rnd.len());
-    sys::getrandom(&mut rnd[..n], 0);
+    steelc_rt::random::fast_random_bytes(&mut rnd[..n]);
     for (x, r) in xs.iter_mut().zip(rnd) {
         *x = ALPHA[(r % 62) as usize];
     }

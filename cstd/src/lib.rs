@@ -26,6 +26,7 @@ pub mod mb;
 pub mod pwd;
 pub mod qsort;
 pub mod rand;
+pub mod rand48;
 pub mod random;
 pub mod search;
 pub mod sigstr;

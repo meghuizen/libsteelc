@@ -47,6 +47,10 @@ pub mod mman {
     pub const MADV_FREE: usize = 8;
     /// Install guard markers: access faults, no VMA split (Linux 6.13+).
     pub const MADV_GUARD_INSTALL: usize = 102;
+    /// Zero these pages in the child of every fork (Linux 4.14+): CSPRNG
+    /// state pages carry it so a child never continues the parent's
+    /// stream (SECURITY.md, Randomness).
+    pub const MADV_WIPEONFORK: usize = 18;
 }
 
 pub use arch::{thread_ptr, trap};

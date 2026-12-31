@@ -94,6 +94,9 @@ pub fn fork() -> isize {
     // between its pipe2 and clone would inherit the pipe ends without
     // ever exec'ing them away (rt::process::SPAWN_LOCK docs).
     crate::process::spawn_lock();
+    // CSPRNG pool quiescence: no pool lock may be mid-critical-section in
+    // the child (rt::random holds both across the clone).
+    crate::random::fork_prepare();
     let pid = sys::fork_raw();
     if pid == 0 {
         crate::process::spawn_lock_reset();
@@ -110,10 +113,16 @@ pub fn fork() -> isize {
                 (*tcb).robust_head[2] = 0;
             }
         }
+        // CSPRNG: release the quiescence locks and bump the fork
+        // generation — no pre-fork key serves another byte in the child
+        // (rt::random; the WIPEONFORK/DROPPABLE pages are the other half
+        // of the guarantee).
+        crate::random::fork_child();
         // Fresh process: its own failure history starts clean.
         CONSEC_FAILS.store(0, Ordering::Relaxed);
         run_atfork(2, false);
     } else {
+        crate::random::fork_parent();
         crate::process::spawn_unlock();
         steelc_alloc::fork_parent();
         run_atfork(1, false);

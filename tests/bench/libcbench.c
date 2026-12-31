@@ -143,5 +143,25 @@ int main(int argc, char **argv) {
         SINK(v);
     });
 
+#ifdef STEELC_BENCH_ARC4
+    /* arc4random: self-declared prototypes (header exposure differs per
+     * libc/feature-test macro; the symbols are the ABI under test).
+     * xtask defines STEELC_BENCH_ARC4 only for libcs that export them
+     * (steelc, glibc 2.36+); relibc lacks arc4random entirely. */
+    {
+        extern unsigned int arc4random(void);
+        extern void arc4random_buf(void *, size_t);
+        static unsigned char rnd_buf[256];
+        BENCH("arc4random", 4, 20000000ull, , {
+            unsigned int r = arc4random();
+            SINK(r);
+        });
+        BENCH("arc4random_buf", 256, 2000000ull, , {
+            arc4random_buf(rnd_buf, sizeof(rnd_buf));
+            SINK(rnd_buf);
+        });
+    }
+#endif
+
     return 0;
 }

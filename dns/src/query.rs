@@ -48,27 +48,11 @@ struct PollFd {
     revents: i16,
 }
 
-/// Fill `buf` from getrandom (retrying short reads, bounded).
+/// Fill `buf` with kernel-CSPRNG bytes via the per-thread fast path
+/// (rt::random): query ids and 0x20 bits never cost a syscall per
+/// lookup, and never degrade to clock-derived values.
 pub fn fill_random(buf: &mut [u8]) {
-    let mut done = 0;
-    let mut spins = 0;
-    while done < buf.len() {
-        let r = steelc_sys::getrandom(&mut buf[done..], 0);
-        if r > 0 {
-            done += r as usize;
-        } else {
-            // EINTR or transient failure: bounded retry, then mix in
-            // the clock so identifiers are never all-zero.
-            spins += 1;
-            if spins > 64 {
-                let t = steelc_sys::clock_gettime_ns(1) as u64;
-                for (i, b) in buf[done..].iter_mut().enumerate() {
-                    *b = (t >> (8 * (i % 8))) as u8 ^ (i as u8).wrapping_mul(0x9d);
-                }
-                return;
-            }
-        }
-    }
+    steelc_rt::random::fast_random_bytes(buf);
 }
 
 /// Random u64 (query ids, 0x20 case bits).

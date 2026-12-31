@@ -34,6 +34,7 @@ pub mod exit;
 pub mod fork;
 pub mod hwcaps;
 pub mod process;
+pub mod random;
 pub mod tcb;
 pub mod thread;
 pub mod vdso;

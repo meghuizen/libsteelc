@@ -29,6 +29,12 @@ ratios are the signal, absolute numbers are noisy:
 | snprintf %d:%d  | -     |  44.51 | 32.62 | 150.15 | 216.10 |
 | strtol          | -     |   9.31 | 10.12 |   8.30 |  15.54 |
 
+New rows `arc4random` (4 B/call) and `arc4random_buf` (256 B) build
+behind `-DSTEELC_BENCH_ARC4` (steelc + glibc 2.36+ only — relibc and
+the pinned musl 1.2.5 lack arc4random; the bench declares its own
+prototypes since feature-test macros hide them). Numbers land with the
+next full bench run.
+
 ## Reading of the numbers
 
 - **vs the Rust libcs**: steelc wins most string work (strchr 2.3-3.5x,

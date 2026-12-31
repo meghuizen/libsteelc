@@ -16,14 +16,53 @@ Principle: every hardening measure is on by default; performance modes are opt-i
   disables quarantine, zero-on-free and randomized placement (calloc then
   zeroes at allocation; double-free aborts and out-of-band metadata stay).
   Never a default; shipping artifacts build without it.
-- Entropy: getrandom(2) only.
+- Entropy: the kernel CSPRNG only — getrandom(2), via the vDSO when
+  available (see "Randomness" below). Never time, pids or AT_RANDOM.
 - crypt(): yescrypt and bcrypt; DES/MD5 verify-only.
+
+## Randomness
+
+One engine (`rt/src/random.rs`) serves every random consumer, rooted in
+the kernel CSPRNG at all times:
+
+- **vDSO getrandom** (Linux 6.11+): `__vdso_getrandom` with a
+  per-thread opaque state, allocated exactly as the vDSO's discovery
+  call dictates (its mmap flags include `MAP_DROPPABLE`, so the kernel
+  zeroes state pages in fork children and under memory pressure, and
+  the vDSO reseeds a zeroed state itself). This is getrandom(2) with
+  identical semantics and no syscall; the `getrandom`/`getentropy`
+  exports and bulk `arc4random_buf` requests run here. No vDSO (qemu-
+  user, old kernels) means the real syscall — behavior, not security,
+  changes.
+- **Per-thread ChaCha20 buffer** for small requests (`arc4random`,
+  mkstemp/mkdtemp names, DNS query ids/0x20 bits/cookies): a 256-byte
+  fast-key-erasure keystream buffer (full ChaCha20, 20 rounds — not a
+  reduced-round variant), keyed from the kernel, rekeyed from its own
+  keystream every refill and from the kernel every 64 refills (16 KiB).
+  Consumed bytes are wiped as they are read; the whole state is wiped
+  and returned at thread exit. Fork safety is double: the state pages
+  carry `MADV_WIPEONFORK`, and a process-wide fork generation counter
+  (bumped in the fork child) forces a kernel reseed even on kernels
+  without that madvise, so a child can never repeat or continue the
+  parent's stream.
+- **getrandom(2) syscall** otherwise; `/dev/urandom` only on -ENOSYS.
+  No entropy source at all is fatal (trap), the same rule as the stack
+  canary. `getentropy` caps requests at 256 bytes with EIO (POSIX).
+- `arc4random_uniform` is bias-free (Lemire multiply-shift with
+  rejection). rand/random/rand_r and the drand48 family remain musl's
+  deterministic, seedable generators — never used for anything
+  security-relevant; keys and identifiers come only from the paths
+  above.
+- The vDSO ELF lookup is a bounds-checked, overflow-checked parser
+  (fuzzed: `fuzz/fuzz_targets/vdso_parse.rs`).
 
 ## The post-quantum boundary
 
 libsteelc contains no TLS and no public-key crypto. ML-KEM/ML-DSA belong in the
-stack above. The libc duty here: block nothing, provide one reliable entropy
-source, implement no RNG of its own. The TLS smoke test (OpenSSL and rustls,
+stack above. The libc duty here: block nothing and provide one reliable
+entropy source. The only RNG of our own is the arc4random ChaCha20
+buffer above — keyed from, and periodically rekeyed from, that one
+source, never a second entropy path. The TLS smoke test (OpenSSL and rustls,
 hybrid X25519+ML-KEM handshake) is release-blocking.
 
 ## Fuzzing
@@ -43,7 +82,8 @@ hostile configuration files.
 Spoofing (off-path answer injection) — layered mitigations, all on by
 default:
 
-- Query IDs from `getrandom(2)` (never clock-derived).
+- Query IDs from the kernel-rooted CSPRNG (rt::random; never
+  clock-derived).
 - Source port randomization: a fresh kernel-chosen ephemeral port per
   lookup.
 - DNS 0x20 (qname case randomization): queries randomize the case of the
@@ -151,8 +191,8 @@ documented deviation: the alternatives are refusing backrefs entirely
 - **Environment model.** setenv-owned strings are tracked and freed on
   replacement; caller strings (putenv, kernel envp) are never freed; the
   env array is process-lifetime (musl's model). getenv takes no lock
-  (POSIX). rand/random are musl's non-cryptographic generators; keys
-  come from getrandom, never from these.
+  (POSIX). rand/random/drand48 are musl's non-cryptographic generators;
+  keys come from the Randomness engine, never from these.
 
 ## Signals and process surface
 
@@ -167,4 +207,5 @@ documented deviation: the alternatives are refusing backrefs entirely
   (capped at 64), star backtracking is restart-at-last-star with a
   documented O(text x pattern) worst case; brackets follow POSIX (no
   backslash escapes inside).
-- mkstemp names come from getrandom, 100 attempts, O_EXCL.
+- mkstemp names come from the kernel-rooted CSPRNG (rt::random), 100
+  attempts, O_EXCL.

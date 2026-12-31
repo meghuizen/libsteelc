@@ -8,6 +8,7 @@ description = "C stdlib/ctype/multibyte/locale logic for libsteelc (no_std)"
 [dependencies]
 steelc-alloc = { path = "../alloc" }
 steelc-simdstr = { path = "../simdstr" }
+steelc-rt = { path = "../rt" }
 steelc-sys = { path = "../sys" }
 
 [lints]
