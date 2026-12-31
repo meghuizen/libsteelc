@@ -28,6 +28,7 @@ pub mod posix;
 mod process;
 mod pthread;
 mod pwd;
+mod random;
 mod regex;
 mod search;
 mod semaphore;

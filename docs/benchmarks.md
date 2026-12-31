@@ -78,6 +78,12 @@ the bottom) measured: memcpy-4096 36.7, memmove-4096 170.3, strlen-4096
 98.7, strcmp-64 14.2, strchr-4096 783.9, strstr-4096 2360.5,
 malloc_free 10.1/9.7, snprintf 216.1, strtol 15.5 ns/op.
 
+New rows `arc4random` (4 B/call) and `arc4random_buf` (256 B) build
+behind `-DSTEELC_BENCH_ARC4` (steelc + glibc 2.36+ only — relibc and
+the pinned musl 1.2.5 lack arc4random; the bench declares its own
+prototypes since feature-test macros hide them). Numbers land with the
+next full bench run.
+
 ## Reading of the numbers
 
 Breadth run adds: already ahead of every column on mktime (26.8 vs

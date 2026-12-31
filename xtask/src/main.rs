@@ -203,7 +203,7 @@ fn bench_libc() -> i32 {
         let bin = format!("{out}/bench-steelc");
         let mut c = Command::new("cc");
         c.args(common)
-            .args(["-nostdinc", "-ffreestanding"])
+            .args(["-nostdinc", "-ffreestanding", "-DSTEELC_BENCH_ARC4=1"])
             .arg(format!("-I{steelc_inc}"))
             .args(["-c", src, "-o", &obj]);
         let mut l = Command::new("cc");
@@ -224,7 +224,10 @@ fn bench_libc() -> i32 {
     {
         let bin = format!("{out}/bench-glibc");
         let mut c = Command::new("cc");
-        c.args(common).args(["-static", src, "-lm", "-o", &bin]);
+        // glibc exports arc4random since 2.36; the bench declares its own
+        // prototypes behind the define (-std=c99 hides the header ones).
+        c.args(common)
+            .args(["-DSTEELC_BENCH_ARC4=1", "-static", src, "-lm", "-o", &bin]);
         if matches!(c.status(), Ok(s) if s.success()) {
             bins.push(("glibc".into(), bin));
         } else {

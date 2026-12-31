@@ -12,6 +12,8 @@ pub mod err {
     /// Invalid argument.
     /// Device or resource busy.
     pub const EBUSY: i32 = 16;
+    /// I/O error (getentropy's over-256-bytes refusal, POSIX).
+    pub const EIO: i32 = 5;
     /// File exists.
     pub const EEXIST: i32 = 17;
     pub const EINVAL: i32 = 22;
