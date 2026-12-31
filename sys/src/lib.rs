@@ -330,6 +330,16 @@ pub fn raise_sigabrt() {
     unsafe { arch::syscall3(arch::nr::TGKILL, pid, tid, 6) };
 }
 
+/// unlink(2) via unlinkat(AT_FDCWD). Returns 0 or -errno.
+///
+/// # Safety
+/// `path` is NUL-terminated.
+pub unsafe fn unlink(path: *const u8) -> isize {
+    const AT_FDCWD: usize = (-100isize) as usize;
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::UNLINKAT, AT_FDCWD, path as usize, 0) }
+}
+
 /// getpid(2).
 pub fn getpid() -> isize {
     // SAFETY: no pointers.

@@ -700,3 +700,23 @@ pub unsafe extern "C" fn steelc_rewind(f: *mut File) {
     unsafe { steelc_fseek(f, 0, 0) };
     f2.clearerr();
 }
+
+/// perror(3): "msg: <strerror(errno)>\n" to stderr (msg optional).
+///
+/// # Safety
+/// `msg` is NULL or NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_perror(msg: *const u8) {
+    ensure();
+    let err = crate::string::steelc_strerror(steelc_rt::errno::get());
+    let f = steelc_stderr.0;
+    // SAFETY: stderr is a live File; msg per contract; err is static.
+    unsafe {
+        if !msg.is_null() && *msg != 0 {
+            steelc_fputs(msg, f);
+            steelc_fputs(c": ".as_ptr().cast(), f);
+        }
+        steelc_fputs(err, f);
+        steelc_fputs(c"\n".as_ptr().cast(), f);
+    }
+}

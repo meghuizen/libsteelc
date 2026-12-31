@@ -24,6 +24,8 @@ pub mod nr {
     pub const WAIT4: usize = 260;
     /// getpid(2)
     pub const GETPID: usize = 172;
+    /// unlinkat(2)
+    pub const UNLINKAT: usize = 35;
     /// set_tid_address(2)
     pub const SET_TID_ADDRESS: usize = 96;
     /// clone(2)

@@ -13,9 +13,7 @@ fn main() {
         "abi-check" => abi_check(),
         "gen-abi" => gen_abi(),
         "dist" => dist(rest),
-        "smoke" => todo_stage(
-            "smoke: busybox/zlib/sqlite + TLS (OpenSSL, rustls, X25519+ML-KEM) (phase 2+)",
-        ),
+        "smoke" => smoke(),
         "bench" => bench(rest),
         "fuzz" => todo_stage(
             "fuzz: cargo +nightly fuzz run <target> -- -max_total_time=<budget> (see fuzz/)",
@@ -590,7 +588,18 @@ fn ci(rest: &[String]) -> i32 {
     } else {
         eprintln!("(libc-test skipped: run scripts/fetch-libc-test.sh to enable)");
     }
-    eprintln!("(hardening/smoke/bench/fuzz stages follow the phasing; see docs/)");
+    // Real-program smoke: zlib's self-test + minigzip roundtrip against
+    // the take-charge libc.a (fetched out-of-band, skipped when absent).
+    if std::path::Path::new("tests/smoke/zlib/upstream/zlib.h").is_file() {
+        let c = smoke();
+        if c != 0 {
+            eprintln!("ci: stage smoke failed");
+            return c;
+        }
+    } else {
+        eprintln!("(zlib smoke skipped: run scripts/fetch-zlib.sh to enable)");
+    }
+    eprintln!("(hardening/bench/fuzz stages follow the phasing; see docs/)");
     0
 }
 
@@ -775,5 +784,112 @@ fn libc_test(_rest: &[String]) -> i32 {
         LIBC_TEST_SUBSET.len(),
         LIBC_TEST_SUBSET.len()
     );
+    0
+}
+
+/// Real-program smoke: build zlib (zlib license, pinned clone) against
+/// the take-charge sysroot + libc.a, run its self-test (test/example)
+/// and a minigzip compress/decompress roundtrip. TODO phase 2: busybox,
+/// sqlite, TLS stacks.
+fn smoke() -> i32 {
+    let triple = host_triple();
+    let lib = format!("dist/{triple}/lib/libc.a");
+    let inc = format!("dist/{triple}/include");
+    let z = "tests/smoke/zlib/upstream";
+    if !std::path::Path::new(&lib).is_file() {
+        eprintln!("smoke: {lib} missing; run `cargo xtask dist` first");
+        return 1;
+    }
+    if !std::path::Path::new(z).join("zlib.h").is_file() {
+        eprintln!("smoke: {z} missing; run scripts/fetch-zlib.sh");
+        return 1;
+    }
+    let out = "target/zlib-smoke";
+    std::fs::create_dir_all(out).expect("mkdir");
+    let cflags = [
+        "-std=c99",
+        "-O1",
+        "-D_POSIX_C_SOURCE=200809L",
+        "-DHAVE_UNISTD_H",
+        "-DHAVE_STDARG_H",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-nostdinc",
+        "-w",
+    ];
+    let sources = [
+        "adler32", "compress", "crc32", "deflate", "gzclose", "gzlib", "gzread", "gzwrite",
+        "infback", "inffast", "inflate", "inftrees", "trees", "uncompr", "zutil",
+    ];
+    let mut objs: Vec<String> = Vec::new();
+    let compile = |src: String, obj: &str| -> i32 {
+        let mut c = Command::new("cc");
+        c.args(cflags)
+            .arg(format!("-I{inc}"))
+            .arg(format!("-I{z}"))
+            .args(["-c", &src, "-o", obj]);
+        match c.status() {
+            Ok(s) if s.success() => 0,
+            _ => {
+                eprintln!("smoke: compiling {src} failed");
+                1
+            }
+        }
+    };
+    for s in sources {
+        let obj = format!("{out}/{s}.o");
+        let code = compile(format!("{z}/{s}.c"), &obj);
+        if code != 0 {
+            return code;
+        }
+        objs.push(obj);
+    }
+    for test in ["example", "minigzip"] {
+        let obj = format!("{out}/{test}.o");
+        let code = compile(format!("{z}/test/{test}.c"), &obj);
+        if code != 0 {
+            return code;
+        }
+        let mut link = Command::new("cc");
+        link.args(["-static", "-nostdlib", "-fPIE"])
+            .arg(&obj)
+            .args(&objs)
+            .arg(&lib)
+            .args(["-o", &format!("{out}/{test}")]);
+        let ok = matches!(link.status(), Ok(s) if s.success());
+        if !ok {
+            eprintln!("smoke: linking {test} failed");
+            return 1;
+        }
+    }
+    eprintln!("== zlib self-test (test/example on our libc)");
+    match Command::new(format!("{out}/example")).status() {
+        Ok(s) if s.success() => {}
+        s => {
+            eprintln!("smoke: zlib example failed: {s:?}");
+            return 1;
+        }
+    }
+    eprintln!("== minigzip roundtrip (compress | decompress == identity)");
+    let data: Vec<u8> = (0u32..60_000)
+        .flat_map(|i| {
+            let b = [b"the quick brown fox ", b"jumps over lazy dog "][i as usize % 2];
+            b[(i as usize / 2) % b.len()..][..1].to_vec()
+        })
+        .collect();
+    std::fs::write(format!("{out}/mg.txt"), &data).expect("write");
+    let sh = format!(
+        "{out}/minigzip < {out}/mg.txt > {out}/mg.gz && \
+         {out}/minigzip -d < {out}/mg.gz > {out}/mg.out && \
+         cmp {out}/mg.txt {out}/mg.out && gunzip -t {out}/mg.gz"
+    );
+    match Command::new("sh").args(["-c", &sh]).status() {
+        Ok(s) if s.success() => {}
+        s => {
+            eprintln!("smoke: minigzip roundtrip failed: {s:?}");
+            return 1;
+        }
+    }
+    eprintln!("smoke: zlib ok (self-test + roundtrip, host gunzip validates)");
     0
 }

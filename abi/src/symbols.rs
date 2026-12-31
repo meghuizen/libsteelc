@@ -188,7 +188,7 @@ pub const STDLIB_FAMILY: &[&str] = &[
 
 /// unistd / process.
 pub const UNISTD_FAMILY: &[&str] = &[
-    "write", "read", "close", "lseek", "getpid", "_exit", "abort",
+    "write", "read", "close", "lseek", "getpid", "_exit", "abort", "open", "unlink",
 ];
 
 /// POSIX regex.

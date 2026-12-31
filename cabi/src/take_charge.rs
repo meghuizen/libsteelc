@@ -76,6 +76,9 @@ alias! {
     lseek => steelc_lseek;
     getpid => steelc_getpid;
     _exit => steelc__exit;
+    open => steelc_open;
+    unlink => steelc_unlink;
+    perror => steelc_perror;
     strcmp => steelc_strcmp;
     strcpy => steelc_strcpy;
     strerror => steelc_strerror;

@@ -6,3 +6,4 @@
 /headers/musl
 /dist
 dist/
+/tests/smoke/zlib/upstream

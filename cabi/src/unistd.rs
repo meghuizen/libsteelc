@@ -69,3 +69,42 @@ pub extern "C" fn steelc_getpid() -> c_int {
 pub extern "C" fn steelc__exit(code: c_int) -> ! {
     steelc_sys::exit_group(code)
 }
+
+/// open(2). C-variadic in the ABI; the third argument is only READ when
+/// flags ask for it (O_CREAT/O_TMPFILE), so the non-variadic signature
+/// is call-compatible on our targets (musl reads it via va_arg under
+/// the same condition).
+///
+/// # Safety
+/// `path` is NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_open(path: *const u8, flags: c_int, mode: c_int) -> c_int {
+    if path.is_null() {
+        steelc_rt::errno::set(crate::errno::err::EINVAL);
+        return -1;
+    }
+    const O_CREAT: c_int = 0o100;
+    const O_TMPFILE: c_int = 0o20200000;
+    let mode = if flags & (O_CREAT | O_TMPFILE) != 0 {
+        mode as usize
+    } else {
+        0
+    };
+    // SAFETY: caller contract.
+    let fd = unsafe { steelc_sys::open_at(path, flags as usize, mode) };
+    set_errno_neg(fd as isize) as c_int
+}
+
+/// unlink(2).
+///
+/// # Safety
+/// `path` is NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_unlink(path: *const u8) -> c_int {
+    if path.is_null() {
+        steelc_rt::errno::set(crate::errno::err::EINVAL);
+        return -1;
+    }
+    // SAFETY: caller contract.
+    set_errno_neg(unsafe { steelc_sys::unlink(path) }) as c_int
+}
