@@ -224,7 +224,7 @@ fn bench_libc() -> i32 {
     {
         let bin = format!("{out}/bench-glibc");
         let mut c = Command::new("cc");
-        c.args(common).args(["-static", src, "-o", &bin]);
+        c.args(common).args(["-static", src, "-lm", "-o", &bin]);
         if matches!(c.status(), Ok(s) if s.success()) {
             bins.push(("glibc".into(), bin));
         } else {
@@ -232,11 +232,17 @@ fn bench_libc() -> i32 {
         }
     }
 
-    // musl via musl-gcc, when installed.
+    // musl: vendored build (scripts/fetch-musl.sh) or a musl-gcc on PATH.
     {
         let bin = format!("{out}/bench-musl");
-        let mut c = Command::new("musl-gcc");
-        c.args(common).args(["-static", src, "-o", &bin]);
+        let vendored = "vendor/musl-install/bin/musl-gcc";
+        let gcc = if std::path::Path::new(vendored).is_file() {
+            vendored
+        } else {
+            "musl-gcc"
+        };
+        let mut c = Command::new(gcc);
+        c.args(common).args(["-static", src, "-lm", "-o", &bin]);
         if matches!(c.status(), Ok(s) if s.success()) {
             bins.push(("musl".into(), bin));
         }
@@ -267,7 +273,12 @@ fn bench_libc() -> i32 {
                     }
                 }
             }
-            l.arg(&obj).arg(&rl_lib).args(["-o", &bin]);
+            l.arg(&obj).arg(&rl_lib);
+            let rl_m = format!("{sysroot}/lib/libm.a");
+            if std::path::Path::new(&rl_m).is_file() {
+                l.arg(&rl_m);
+            }
+            l.args(["-o", &bin]);
             if matches!(c.status(), Ok(s) if s.success())
                 && matches!(l.status(), Ok(s) if s.success())
             {
