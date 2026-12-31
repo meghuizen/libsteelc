@@ -27,7 +27,10 @@ pub mod arch_stubs {
 use arch_stubs as arch;
 
 pub mod auxv;
+#[cfg(feature = "boot")]
+mod boot;
 pub mod errno;
+pub mod exit;
 pub mod fork;
 pub mod hwcaps;
 pub mod tcb;

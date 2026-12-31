@@ -49,7 +49,15 @@ pub struct Tcb {
     pub arg: usize,
     /// Detached: the thread frees its own mapping via `__unmapself`.
     pub detached: bool,
+    /// rseq(2) area (registered best-effort at thread start; internal
+    /// only, the musl ABI exports nothing rseq).
+    pub rseq: RseqArea,
 }
+
+/// 32-byte, 32-aligned rseq area (struct rseq, VER0).
+#[repr(C, align(32))]
+#[derive(Default)]
+pub struct RseqArea(pub [u8; 32]);
 
 // The leaked offsets are ABI, not convention.
 const _: () = assert!(core::mem::offset_of!(Tcb, self_ptr) == 0);

@@ -82,6 +82,9 @@ extern "C" fn thread_entry(tcb_addr: usize) -> ! {
             (*tcb).map_len,
         )
     };
+    // SAFETY: the rseq area lives in the TCB for the thread's lifetime;
+    // EBUSY/ENOSYS are fine (best-effort).
+    unsafe { sys::rseq_register((*tcb).rseq.0.as_mut_ptr(), 32) };
     if let Some(f) = start {
         f(arg);
     }
@@ -120,8 +123,15 @@ pub fn spawn(f: StartFn, arg: usize, detached: bool) -> Result<Thread, i32> {
         return Err(-base as i32);
     }
     let base = base as usize;
+    // Guard pages: MADV_GUARD_INSTALL (6.13+: faulting markers, no VMA
+    // split) with mprotect(PROT_NONE) as the fallback on older kernels
+    // and qemu-user.
     // SAFETY: the low pages of our own fresh mapping become the guard.
-    unsafe { sys::mprotect(base as *mut u8, guard, sys::mman::PROT_NONE) };
+    unsafe {
+        if sys::madvise(base as *mut u8, guard, sys::mman::MADV_GUARD_INSTALL) < 0 {
+            sys::mprotect(base as *mut u8, guard, sys::mman::PROT_NONE);
+        }
+    }
 
     let tcb = (base + guard + stack) as *mut Tcb;
     // SAFETY: tcb_area bytes of zeroed, writable mapping.

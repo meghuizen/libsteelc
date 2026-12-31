@@ -148,10 +148,19 @@ for correctness, only for distribution.
   fork quiesces the allocator (all shard locks across clone; child resets
   locks and drains every remote-free list) and dampens fork-bomb retry
   storms (SECURITY.md). Still TODO in phase B scope: the allocator's
-  TP-hash -> TCB-slot switch (only sound once EVERY thread has an rt TCB,
-  i.e. with phase C bring-up), pthread_atfork user handlers,
-  MADV_GUARD_INSTALL guards, shadow stacks, rseq registration.
-- rt phase C: static-PIE self-reloc, init arrays, full exit path, dlstart
-  handoff for the dynamic linker (ld).
+  TP-hash -> TCB-slot switch (only sound once EVERY thread has an rt TCB
+  in a take-charge build), shadow stacks. DONE since: atfork handler core
+  (prepare LIFO / parent / child, fixed table), MADV_GUARD_INSTALL guards
+  with mprotect fallback, best-effort rseq registration (area in the TCB).
+- rt phase C — boot core DONE: `_start` (weak symbol, per-arch asm) ->
+  `__steelc_start_main` -> entry-stack parse -> auxv -> main-thread TCB +
+  TP set (arch_prctl / tpidr_el0 / tp) + rseq -> hwcaps -> init arrays ->
+  `main` -> exit path (atexit LIFO incl. during-exit registrations, fini
+  arrays reversed, exit_group). Behind the rt `boot` feature; the dist
+  staticlib carries it and `cargo xtask dist` gates on a freestanding
+  -nostdlib C program booting with NO host libc (tests/smoke/boot.c, exit
+  42 via atexit ordering). Still TODO phase C: static-PIE self-reloc,
+  AT_SECURE decisions, vDSO parse, RELRO seal, ssp symbols
+  (__stack_chk_*), the pthread ABI surface, dlstart handoff for ld.
 - Per new arch: follow .claude/skills/add-architecture/SKILL.md — one Lanes
   impl, one sys arch module, one rt asm file, TLS row in the table above.

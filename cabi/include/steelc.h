@@ -23,6 +23,13 @@ int steelc_posix_memalign(void **out, size_t align, size_t size);
 void *steelc_valloc(size_t size);
 size_t steelc_malloc_usable_size(void *p);
 
+/* process family (steelc-rt). exit/atexit/fork are fully meaningful in
+ * the freestanding (dist, -nostdlib) world; hosted, the host libc owns
+ * process start and exit. */
+void steelc_exit(int code) __attribute__((noreturn));
+int steelc_atexit(void (*f)(void));
+long long steelc_fork(void);
+
 /* string family (steelc-simdstr) */
 void *steelc_memcpy(void *dst, const void *src, size_t n);
 void *steelc_memset(void *dst, int c, size_t n);

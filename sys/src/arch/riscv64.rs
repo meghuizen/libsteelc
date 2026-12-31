@@ -32,8 +32,28 @@ pub mod nr {
     pub const NANOSLEEP: usize = 101;
     /// prlimit64(2)
     pub const PRLIMIT64: usize = 261;
+    /// rseq(2)
+    pub const RSEQ: usize = 293;
+    /// exit_group(2)
+    pub const EXIT_GROUP: usize = 94;
+    /// write(2)
+    pub const WRITE: usize = 64;
     /// futex(2)
     pub const FUTEX: usize = 98;
+}
+
+/// Set the thread pointer (`tp`/x4) for the CURRENT thread. Returns 0
+/// (signature matches the x86_64 syscall variant).
+///
+/// # Safety
+/// Repoints all TLS access: only runtime bring-up may call it.
+#[inline]
+pub unsafe fn set_thread_ptr(tp: usize) -> isize {
+    // SAFETY: tp is a plain register on riscv; caller owns the TLS story.
+    unsafe {
+        core::arch::asm!("mv tp, {0}", in(reg) tp, options(nostack, nomem, preserves_flags));
+    }
+    0
 }
 
 /// Immediate process-fatal trap (SIGILL): the hardening abort primitive.

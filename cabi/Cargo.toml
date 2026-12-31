@@ -14,11 +14,13 @@ crate-type = ["rlib"]
 steelc-simdstr = { path = "../simdstr" }
 steelc-alloc = { path = "../alloc" }
 steelc-sys = { path = "../sys" }
+steelc-rt = { path = "../rt" }
 
 [features]
-# Standalone staticlib build (cargo xtask dist): provides the panic handler.
-# Off for cargo check/test, where the host std already has one.
-freestanding = []
+# Standalone staticlib build (cargo xtask dist): provides the panic handler
+# and the rt boot path (_start, exit). Off for cargo check/test, where the
+# host libc owns process start.
+freestanding = ["steelc-rt/boot"]
 
 [lints]
 workspace = true

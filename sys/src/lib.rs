@@ -41,6 +41,8 @@ pub mod mman {
     pub const MADV_DONTNEED: usize = 4;
     /// Lazy free: pages dropped under pressure, cleared on next write.
     pub const MADV_FREE: usize = 8;
+    /// Install guard markers: access faults, no VMA split (Linux 6.13+).
+    pub const MADV_GUARD_INSTALL: usize = 102;
 }
 
 pub use arch::{thread_ptr, trap};
@@ -286,3 +288,48 @@ pub fn prlimit64(resource: usize, new: Option<&[u64; 2]>, old: Option<&mut [u64;
 
 /// RLIMIT_NPROC: max processes for the real user id.
 pub const RLIMIT_NPROC: usize = 6;
+
+/// exit_group(2): terminate every thread in the process.
+pub fn exit_group(code: i32) -> ! {
+    // SAFETY: exit_group takes no pointers.
+    unsafe { arch::syscall3(arch::nr::EXIT_GROUP, code as usize, 0, 0) };
+    trap() // unreachable
+}
+
+/// Raw write(2). Returns bytes written or -errno.
+pub fn write(fd: isize, buf: &[u8]) -> isize {
+    // SAFETY: the kernel reads at most `buf.len()` bytes from `buf`.
+    unsafe {
+        arch::syscall3(
+            arch::nr::WRITE,
+            fd as usize,
+            buf.as_ptr() as usize,
+            buf.len(),
+        )
+    }
+}
+
+/// rseq(2) registration signature (matches glibc/musl's choice so debug
+/// tooling recognizes it).
+pub const RSEQ_SIG: usize = 0x53053053;
+
+/// Register a restartable-sequences area for the current thread; 32 bytes,
+/// 32-aligned. Best-effort: -EBUSY (already registered, e.g. by a host
+/// libc) and -ENOSYS are expected and fine.
+///
+/// # Safety
+/// `area` must stay valid and 32-byte aligned for the thread's lifetime.
+pub unsafe fn rseq_register(area: *mut u8, len: u32) -> isize {
+    // SAFETY: caller guarantees the area's validity and alignment.
+    unsafe {
+        arch::syscall6(
+            arch::nr::RSEQ,
+            area as usize,
+            len as usize,
+            0,
+            RSEQ_SIG,
+            0,
+            0,
+        )
+    }
+}

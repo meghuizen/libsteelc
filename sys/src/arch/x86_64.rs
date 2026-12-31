@@ -33,6 +33,14 @@ pub mod nr {
     pub const NANOSLEEP: usize = 35;
     /// prlimit64(2)
     pub const PRLIMIT64: usize = 302;
+    /// rseq(2)
+    pub const RSEQ: usize = 334;
+    /// exit_group(2)
+    pub const EXIT_GROUP: usize = 231;
+    /// write(2)
+    pub const WRITE: usize = 1;
+    /// arch_prctl(2) (x86_64 only)
+    pub const ARCH_PRCTL: usize = 158;
     /// futex(2)
     pub const FUTEX: usize = 202;
 }
@@ -48,6 +56,19 @@ pub fn thread_ptr() -> usize {
         core::arch::asm!("mov {0}, fs:[0]", out(reg) tp, options(nostack, readonly, preserves_flags));
     }
     tp
+}
+
+/// Set the thread pointer (fs base) for the CURRENT thread via
+/// arch_prctl(ARCH_SET_FS). Returns 0 or -errno.
+///
+/// # Safety
+/// Repoints all `%fs`-relative access, including any host libc's TLS:
+/// only the runtime bring-up of a thread this runtime owns may call it.
+#[inline]
+pub unsafe fn set_thread_ptr(tp: usize) -> isize {
+    const ARCH_SET_FS: usize = 0x1002;
+    // SAFETY: caller owns the thread's TLS story.
+    unsafe { syscall2(nr::ARCH_PRCTL, ARCH_SET_FS, tp) }
 }
 
 /// Immediate process-fatal trap (SIGILL): the hardening abort primitive.

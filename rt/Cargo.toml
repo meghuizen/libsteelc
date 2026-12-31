@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Freestanding bring-up: _start (weak), main-thread TCB, init arrays, exit
+# path. Only for the dist staticlib; hosted builds boot via the host libc.
+boot = []
+
 [dependencies]
 steelc-sys = { path = "../sys" }
 steelc-alloc = { path = "../alloc" }

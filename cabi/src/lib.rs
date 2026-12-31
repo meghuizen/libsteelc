@@ -4,7 +4,69 @@
 #![no_std]
 
 mod alloc;
+mod process;
 mod string;
+
+/// Compiler-contract mem symbols (freestanding only): rustc/LLVM codegen
+/// emits calls to unprefixed memcpy/memset/memmove/memcmp; hosted links
+/// get them from the host libc, the -nostdlib world gets them here. These
+/// become the real exports when the steelc_ prefix drops (phase 1).
+#[cfg(feature = "freestanding")]
+mod compiler_mem {
+    use core::ffi::c_void;
+    use steelc_simdstr::{kernels, lanes::swar::Swar};
+
+    /// # Safety
+    /// C contract of memcpy.
+    #[no_mangle]
+    unsafe extern "C" fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
+        unsafe { kernels::memcpy::memcpy::<Swar>(dst.cast(), src.cast(), n) };
+        dst
+    }
+
+    /// # Safety
+    /// C contract of memset.
+    #[no_mangle]
+    unsafe extern "C" fn memset(dst: *mut c_void, c: i32, n: usize) -> *mut c_void {
+        unsafe { kernels::memset::memset::<Swar>(dst.cast(), c as u8, n) };
+        dst
+    }
+
+    /// # Safety
+    /// C contract of memcmp.
+    #[no_mangle]
+    unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
+        unsafe { kernels::memcmp::memcmp::<Swar>(a.cast(), b.cast(), n) }
+    }
+
+    /// # Safety
+    /// bcmp: memcmp without ordering (LLVM emits it for pure equality).
+    #[no_mangle]
+    unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
+        unsafe { kernels::memcmp::memcmp::<Swar>(a.cast(), b.cast(), n) }
+    }
+
+    /// # Safety
+    /// C contract of memmove (overlap-safe). Byte loop for the backward
+    /// case; TODO phase 2 simdstr: a real memmove kernel.
+    #[no_mangle]
+    unsafe extern "C" fn memmove(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
+        let (d, s) = (dst.cast::<u8>(), src.cast::<u8>());
+        // SAFETY: C contract; regions may overlap.
+        unsafe {
+            if (d as usize) < (s as usize) || (d as usize) >= (s as usize) + n {
+                kernels::memcpy::memcpy::<Swar>(d, s, n);
+            } else {
+                let mut i = n;
+                while i > 0 {
+                    i -= 1;
+                    *d.add(i) = *s.add(i);
+                }
+            }
+        }
+        dst
+    }
+}
 
 /// For the standalone staticlib (`cargo xtask dist`): a panic is a bug in
 /// this library; die loudly, never unwind through C.

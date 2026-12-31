@@ -32,6 +32,12 @@ pub mod nr {
     pub const NANOSLEEP: usize = 101;
     /// prlimit64(2)
     pub const PRLIMIT64: usize = 261;
+    /// rseq(2)
+    pub const RSEQ: usize = 293;
+    /// exit_group(2)
+    pub const EXIT_GROUP: usize = 94;
+    /// write(2)
+    pub const WRITE: usize = 64;
     /// futex(2)
     pub const FUTEX: usize = 98;
 }
@@ -46,6 +52,20 @@ pub fn thread_ptr() -> usize {
         core::arch::asm!("mrs {0}, tpidr_el0", out(reg) tp, options(nostack, nomem, preserves_flags));
     }
     tp
+}
+
+/// Set the thread pointer (`tpidr_el0`, user-writable) for the CURRENT
+/// thread. Returns 0 (signature matches the x86_64 syscall variant).
+///
+/// # Safety
+/// Repoints all TLS access: only runtime bring-up may call it.
+#[inline]
+pub unsafe fn set_thread_ptr(tp: usize) -> isize {
+    // SAFETY: the register is user-writable; caller owns the TLS story.
+    unsafe {
+        core::arch::asm!("msr tpidr_el0, {0}", in(reg) tp, options(nostack, nomem, preserves_flags));
+    }
+    0
 }
 
 /// Immediate process-fatal trap (SIGTRAP/SIGILL): the hardening abort

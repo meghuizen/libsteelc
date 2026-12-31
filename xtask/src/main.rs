@@ -200,7 +200,40 @@ fn dist(rest: &[String]) -> i32 {
     if code != 0 {
         return code;
     }
-    run("steelc_smoke (run)", Command::new(exe))
+    let code = run("steelc_smoke (run)", Command::new(exe));
+    if code != 0 {
+        return code;
+    }
+    // Freestanding boot: no host libc at all — our _start, TCB, init
+    // arrays, allocator and exit path carry the whole program.
+    let boot = "target/steelc_boot";
+    let mut cc = Command::new("cc");
+    cc.args([
+        "-static",
+        "-nostdlib",
+        "-fno-stack-protector", // ssp symbols join the phase-C pthread surface
+        "tests/smoke/boot.c",
+        &format!("-I{inc_dir}"),
+        &lib,
+        "-o",
+        boot,
+    ]);
+    let code = run("cc boot (freestanding, -nostdlib)", cc);
+    if code != 0 {
+        return code;
+    }
+    eprintln!("== steelc_boot (run; expect exit 42)");
+    match Command::new(boot).status() {
+        Ok(s) if s.code() == Some(42) => 0,
+        Ok(s) => {
+            eprintln!("boot test: wrong status {s:?}");
+            1
+        }
+        Err(e) => {
+            eprintln!("boot test: failed to start: {e}");
+            1
+        }
+    }
 }
 
 /// The host target triple, from `rustc -vV`.

@@ -18,6 +18,7 @@ name = "steelc-cabi"
 version = "0.0.1"
 dependencies = [
  "steelc-alloc",
+ "steelc-rt",
  "steelc-simdstr",
  "steelc-sys",
 ]
