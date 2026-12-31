@@ -16,6 +16,7 @@ mod dirent;
 mod errno;
 mod getopt;
 mod glob;
+mod math;
 mod posix;
 mod process;
 mod pthread;

@@ -17,6 +17,7 @@ steelc-sys = { path = "../sys" }
 steelc-rt = { path = "../rt" }
 steelc-thread = { path = "../thread" }
 steelc-cstd = { path = "../cstd" }
+steelc-math = { path = "../math" }
 steelc-stdio = { path = "../stdio" }
 steelc-regex = { path = "../regex" }
 steelc-galloc = { path = "../galloc" }

@@ -39,3 +39,22 @@ Kernels are generic over the `Lanes` trait (simdstr): tier A core::arch
 intrinsics, tier B vector trait impls, tier C SWAR. Dispatch: runtime table
 filled before the RELRO seal, or compile-time via --tune (devirtualized,
 smallest binary). Property tests verify every tier against the SWAR reference.
+
+## libm (math)
+
+steelc-math is a function-by-function port of musl 1.2.5 src/math
+(double + float surface; long double, fma, gamma/erf/Bessel and the
+l-variants are phase 2). No errno: musl's math_errhandling is
+MATH_ERREXCEPT only, so neither implementation ever writes errno; the
+exception FLAGS are raised by really executing the offending arithmetic
+behind volatile barriers (math/src/support.rs), and fenv.h readback is
+phase 2. sqrt/sqrtf use the hardware instruction per arch with musl's
+integer Goldschmidt algorithm as fallback — IEEE fully specifies the
+result, and the tests assert hw == soft bit-for-bit. Proof: every
+function has a differential test against the host libm (hosted = glibc,
+with small documented ulp budgets where the two correctly-rounded-ish
+implementations legitimately differ; qemu musl targets = musl itself,
+where ported paths must be bit-exact), plus libc-test's strtod_simple
+(sin-generated round trips). The crate carries #![no_builtins]: LLVM
+recognizes float idioms and rewrites them into libm calls, which inside
+libm itself is self-recursion (enforced by cargo xtask check).

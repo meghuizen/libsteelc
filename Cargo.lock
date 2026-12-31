@@ -20,6 +20,7 @@ dependencies = [
  "steelc-alloc",
  "steelc-cstd",
  "steelc-galloc",
+ "steelc-math",
  "steelc-regex",
  "steelc-rt",
  "steelc-simdstr",
