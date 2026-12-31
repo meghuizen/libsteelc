@@ -232,40 +232,8 @@ pub unsafe extern "C" fn steelc_rename(old: *const u8, new: *const u8) -> c_int 
 /// `template` is a writable NUL-terminated buffer ending in XXXXXX.
 #[no_mangle]
 pub unsafe extern "C" fn steelc_mkstemp(template: *mut u8) -> c_int {
-    // SAFETY: NUL-terminated per contract.
-    let len = unsafe { crate::string::steelc_strlen(template) };
-    if len < 6 {
-        steelc_rt::errno::set(err::EINVAL);
-        return -1;
-    }
-    // SAFETY: len >= 6, within the buffer.
-    let xs = unsafe { core::slice::from_raw_parts_mut(template.add(len - 6), 6) };
-    if xs != b"XXXXXX" {
-        steelc_rt::errno::set(err::EINVAL);
-        return -1;
-    }
-    const O_RDWR: usize = 2;
-    const O_CREAT: usize = 0o100;
-    const O_EXCL: usize = 0o200;
-    const ALPHA: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    for _ in 0..100 {
-        let mut rnd = [0u8; 6];
-        steelc_sys::getrandom(&mut rnd, 0);
-        for (x, r) in xs.iter_mut().zip(rnd) {
-            *x = ALPHA[(r % 62) as usize];
-        }
-        // SAFETY: template NUL-terminated.
-        let fd = unsafe { steelc_sys::open_at(template, O_RDWR | O_CREAT | O_EXCL, 0o600) };
-        if fd >= 0 {
-            return fd;
-        }
-        if fd != -(err::EEXIST) {
-            steelc_rt::errno::set(-fd);
-            return -1;
-        }
-    }
-    steelc_rt::errno::set(err::EEXIST);
-    -1
+    // SAFETY: caller contract; shared engine in fs.rs (getrandom names).
+    unsafe { crate::fs::mkostemps_core(template, 0, 0) }
 }
 
 /// isatty(3).

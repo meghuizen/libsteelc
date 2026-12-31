@@ -481,6 +481,92 @@ alias! {
     _pthread_cleanup_pop => _steelc_pthread_cleanup_pop;
 }
 
+// fd/fs/event breadth (cabi/src/{fd,fs,event}.rs). pread64-style LFS
+// names are not aliased: musl 1.2.5 dropped the *64 dynsym aliases.
+alias! {
+    pread => steelc_pread;
+    pwrite => steelc_pwrite;
+    readv => steelc_readv;
+    writev => steelc_writev;
+    preadv => steelc_preadv;
+    pwritev => steelc_pwritev;
+    preadv2 => steelc_preadv2;
+    pwritev2 => steelc_pwritev2;
+    dup => steelc_dup;
+    dup3 => steelc_dup3;
+    copy_file_range => steelc_copy_file_range;
+    sendfile => steelc_sendfile;
+    splice => steelc_splice;
+    tee => steelc_tee;
+    vmsplice => steelc_vmsplice;
+    posix_fadvise => steelc_posix_fadvise;
+    posix_fallocate => steelc_posix_fallocate;
+    fallocate => steelc_fallocate;
+    ftruncate => steelc_ftruncate;
+    truncate => steelc_truncate;
+    sync => steelc_sync;
+    fsync => steelc_fsync;
+    fdatasync => steelc_fdatasync;
+    syncfs => steelc_syncfs;
+    flock => steelc_flock;
+    lockf => steelc_lockf;
+    access => steelc_access;
+    faccessat => steelc_faccessat;
+    mkdir => steelc_mkdir;
+    mkdirat => steelc_mkdirat;
+    rmdir => steelc_rmdir;
+    unlinkat => steelc_unlinkat;
+    link => steelc_link;
+    linkat => steelc_linkat;
+    symlink => steelc_symlink;
+    symlinkat => steelc_symlinkat;
+    readlink => steelc_readlink;
+    readlinkat => steelc_readlinkat;
+    chmod => steelc_chmod;
+    fchmod => steelc_fchmod;
+    fchmodat => steelc_fchmodat;
+    chown => steelc_chown;
+    lchown => steelc_lchown;
+    fchown => steelc_fchown;
+    fchownat => steelc_fchownat;
+    utimensat => steelc_utimensat;
+    futimens => steelc_futimens;
+    futimesat => steelc_futimesat;
+    utimes => steelc_utimes;
+    lutimes => steelc_lutimes;
+    utime => steelc_utime;
+    mknod => steelc_mknod;
+    mknodat => steelc_mknodat;
+    realpath => steelc_realpath;
+    mkostemp => steelc_mkostemp;
+    mkostemps => steelc_mkostemps;
+    mkstemps => steelc_mkstemps;
+    mkdtemp => steelc_mkdtemp;
+    statfs => steelc_statfs;
+    fstatfs => steelc_fstatfs;
+    statvfs => steelc_statvfs;
+    fstatvfs => steelc_fstatvfs;
+    epoll_create => steelc_epoll_create;
+    epoll_create1 => steelc_epoll_create1;
+    epoll_ctl => steelc_epoll_ctl;
+    epoll_wait => steelc_epoll_wait;
+    epoll_pwait => steelc_epoll_pwait;
+    eventfd => steelc_eventfd;
+    eventfd_read => steelc_eventfd_read;
+    eventfd_write => steelc_eventfd_write;
+    timerfd_create => steelc_timerfd_create;
+    timerfd_settime => steelc_timerfd_settime;
+    timerfd_gettime => steelc_timerfd_gettime;
+    signalfd => steelc_signalfd;
+    inotify_init => steelc_inotify_init;
+    inotify_init1 => steelc_inotify_init1;
+    inotify_add_watch => steelc_inotify_add_watch;
+    inotify_rm_watch => steelc_inotify_rm_watch;
+    select => steelc_select;
+    pselect => steelc_pselect;
+    ppoll => steelc_ppoll;
+}
+
 // libm (steelc-math): the full double+float phase-1 surface.
 alias! {
     acos => steelc_acos;
