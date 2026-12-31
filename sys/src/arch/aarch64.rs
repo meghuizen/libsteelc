@@ -210,8 +210,6 @@ pub mod nr {
     pub const PREADV2: usize = 286;
     /// pwritev2(2)
     pub const PWRITEV2: usize = 287;
-    /// dup(2)
-    pub const DUP: usize = 23;
     /// copy_file_range(2)
     pub const COPY_FILE_RANGE: usize = 285;
     /// sendfile(2)

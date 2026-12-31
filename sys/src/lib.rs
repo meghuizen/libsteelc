@@ -1745,13 +1745,6 @@ pub unsafe fn pwritev2(fd: i32, iov: *const IoVec, cnt: usize, off: i64, flags: 
     }
 }
 
-/// dup(2): lowest free fd (musl uses SYS_dup too; it exists on every
-/// arch, 23 in the generic table).
-pub fn dup(fd: i32) -> isize {
-    // SAFETY: no pointers.
-    unsafe { arch::syscall3(arch::nr::DUP, fd as usize, 0, 0) }
-}
-
 /// copy_file_range(2).
 ///
 /// # Safety
