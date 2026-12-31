@@ -306,6 +306,42 @@ pub mod nr {
     pub const MINCORE: usize = 232;
     /// memfd_create(2)
     pub const MEMFD_CREATE: usize = 279;
+    /// mq_open(2)
+    pub const MQ_OPEN: usize = 180;
+    /// mq_unlink(2)
+    pub const MQ_UNLINK: usize = 181;
+    /// mq_timedsend(2)
+    pub const MQ_TIMEDSEND: usize = 182;
+    /// mq_timedreceive(2)
+    pub const MQ_TIMEDRECEIVE: usize = 183;
+    /// mq_notify(2)
+    pub const MQ_NOTIFY: usize = 184;
+    /// mq_getsetattr(2)
+    pub const MQ_GETSETATTR: usize = 185;
+    /// msgget(2)
+    pub const MSGGET: usize = 186;
+    /// msgctl(2)
+    pub const MSGCTL: usize = 187;
+    /// msgrcv(2)
+    pub const MSGRCV: usize = 188;
+    /// msgsnd(2)
+    pub const MSGSND: usize = 189;
+    /// semget(2)
+    pub const SEMGET: usize = 190;
+    /// semctl(2)
+    pub const SEMCTL: usize = 191;
+    /// semtimedop(2)
+    pub const SEMTIMEDOP: usize = 192;
+    /// semop(2)
+    pub const SEMOP: usize = 193;
+    /// shmget(2)
+    pub const SHMGET: usize = 194;
+    /// shmctl(2)
+    pub const SHMCTL: usize = 195;
+    /// shmat(2)
+    pub const SHMAT: usize = 196;
+    /// shmdt(2)
+    pub const SHMDT: usize = 197;
 }
 
 /// Set the thread pointer (`tp`/x4) for the CURRENT thread. Returns 0

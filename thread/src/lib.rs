@@ -21,6 +21,7 @@ pub mod barrier;
 pub mod cancel;
 pub mod cleanup;
 pub mod cond;
+pub mod mqnotify;
 pub mod mutex;
 pub mod once;
 pub mod pthread;

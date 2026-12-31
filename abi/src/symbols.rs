@@ -727,3 +727,59 @@ pub const SEM_FAMILY: &[&str] = &[
     "sem_timedwait",
     "sem_getvalue",
 ];
+
+/// POSIX message queues (mq_* syscalls; SIGEV_THREAD via thread::mqnotify).
+pub const MQ_FAMILY: &[&str] = &[
+    "mq_open",
+    "mq_close",
+    "mq_unlink",
+    "mq_send",
+    "mq_receive",
+    "mq_timedsend",
+    "mq_timedreceive",
+    "mq_getattr",
+    "mq_setattr",
+    "mq_notify",
+];
+
+/// SysV IPC (shm/sem/msg) + ftok.
+pub const SYSV_IPC_FAMILY: &[&str] = &[
+    "ftok",
+    "shmget",
+    "shmat",
+    "shmdt",
+    "shmctl",
+    "semget",
+    "semop",
+    "semtimedop",
+    "semctl",
+    "msgget",
+    "msgsnd",
+    "msgrcv",
+    "msgctl",
+];
+
+/// pty + termios remainder (thin ioctl layer in cabi/posix.rs).
+pub const PTY_TERMIOS_FAMILY: &[&str] = &[
+    "posix_openpt",
+    "grantpt",
+    "unlockpt",
+    "ptsname",
+    "ptsname_r",
+    "openpty",
+    "forkpty",
+    "login_tty",
+    "cfmakeraw",
+    "cfsetospeed",
+    "cfsetispeed",
+    "cfgetospeed",
+    "cfgetispeed",
+    "tcflush",
+    "tcdrain",
+    "tcsendbreak",
+    "tcflow",
+    "tcgetsid",
+];
+
+/// crypt ($5$/$6$/bcrypt; DES/MD5 deliberately absent, SECURITY.md).
+pub const CRYPT_FAMILY: &[&str] = &["crypt", "crypt_r"];

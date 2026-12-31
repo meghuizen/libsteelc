@@ -42,23 +42,38 @@ anti-pattern our abi coverage ratchet replaces.
   side (ByteSink/WideSink) so wprintf reuses the one formatter core,
   like wcstol reused the strto core.
 
-## mqueue + SysV IPC (shm/sem/msg)
+## mqueue + SysV IPC (shm/sem/msg) — DELIVERED
 - Pure syscall delegation everywhere (relibc and musl agree); the only
   logic is mq notification (SIGEV_THREAD spawns a thread — route it
   through rt::thread, not a private clone). sys wrappers + cabi, no
   cstd logic. ftok() is the one pure function.
+- Shipped: sys mq_*/shm*/sem*/msg* wrappers (per-arch numbers; IPC_64=0
+  on all tier A arches so ctl cmds pass through), cabi/mqueue.rs +
+  cabi/sysvipc.rs, thread::mqnotify (musl's netlink-cookie model on
+  rt::thread), shm-style name validation at the mq edge. Tests:
+  cabi/tests/ipc.rs (hosted + qemu; qemu-user lacks mq_notify → skip)
+  and libc-test ipc_msg/ipc_sem/ipc_shm.
 
-## pty/termios remainder
+## pty/termios remainder — DELIVERED
 - Thin ioctl layer (openpty/posix_openpt/grantpt/unlockpt/ptsname_r);
   musl's grantpt is a no-op on devpts — ours too, documented. Lives
   next to the existing tcgetattr/tcsetattr in cabi/posix.rs.
+- Shipped: the above + ptsname/forkpty/login_tty and the termios field
+  helpers (cfmakeraw, cf{get,set}{i,o}speed, tcflush/tcdrain/
+  tcsendbreak/tcflow/tcgetsid). Tests: cabi/tests/pty.rs (echo through
+  the master/slave pair, hosted + qemu).
 
-## crypt()
+## crypt() — DELIVERED
 - musl ships des/md5/blowfish/sha256/sha512. We deliberately drop DES
   and MD5 (SECURITY.md entry), keep sha256/sha512 ($5$/$6$) and bcrypt
-  ($2b$) with constant-time comparison; yescrypt noted as opt-in
-  feature candidate. cstd module, no_std, test vectors from the
-  published suites.
+  ($2a$/$2b$/$2x$/$2y$) with constant-time comparison; yescrypt noted
+  as opt-in feature candidate. cstd module, no_std, test vectors from
+  the published suites.
+- Shipped: cstd/src/crypt/ (sha2 cores + one generic sha-crypt engine +
+  bcrypt port incl. musl's runtime self-tests), cabi crypt/crypt_r
+  (crypt_data used as a char buffer, musl-exact), "*" failure token,
+  consttime_eq for in-tree verification, crypt_setting fuzz target.
+  Vectors: Drepper sha-crypt + OpenWall bcrypt suites.
 
 ## POSIX AIO
 - musl's thread-per-op AIO is the known-bad shape; relibc stubs it.

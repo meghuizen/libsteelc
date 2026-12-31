@@ -568,3 +568,423 @@ pub unsafe extern "C" fn steelc_settimeofday(tv: *const u8, _tz: *const c_void) 
     // SAFETY: caller contract.
     ret(unsafe { steelc_sys::settimeofday(tv) })
 }
+
+// ---- pty + termios remainder (musl src/misc/pty.c, openpty.c,
+// forkpty.c, login_tty.c and src/termios, MIT): a thin ioctl layer. ----
+
+const TCFLSH: usize = 0x540B;
+const TCSBRK: usize = 0x5409;
+const TCXONC: usize = 0x540A;
+const TIOCSPTLCK: usize = 0x4004_5431;
+const TIOCGPTN: usize = 0x8004_5430;
+const TIOCGSID: usize = 0x5429;
+const TIOCSCTTY: usize = 0x540E;
+const TIOCSWINSZ: usize = 0x5414;
+
+/// struct termios, musl layout (shared by x86_64/aarch64/riscv64 and the
+/// kernel's TCGETS view for the fields the kernel owns).
+#[repr(C)]
+pub struct Termios {
+    /// Input modes.
+    pub c_iflag: u32,
+    /// Output modes.
+    pub c_oflag: u32,
+    /// Control modes (CBAUD lives here).
+    pub c_cflag: u32,
+    /// Local modes.
+    pub c_lflag: u32,
+    /// Line discipline.
+    pub c_line: u8,
+    /// Control characters (NCCS = 32).
+    pub c_cc: [u8; 32],
+    /// musl's __c_ispeed (not kernel-owned via TCGETS).
+    pub c_ispeed: u32,
+    /// musl's __c_ospeed.
+    pub c_ospeed: u32,
+}
+const _: () = assert!(size_of::<Termios>() == 60);
+
+/// posix_openpt(3): open /dev/ptmx; ENOSPC folds to EAGAIN (musl).
+#[no_mangle]
+pub extern "C" fn steelc_posix_openpt(flags: c_int) -> c_int {
+    const ENOSPC: isize = 28;
+    const EAGAIN: isize = 11;
+    // SAFETY: static NUL-terminated path.
+    let mut r =
+        unsafe { steelc_sys::openat(AT_FDCWD, c"/dev/ptmx".as_ptr().cast(), flags as usize, 0) };
+    if r == -ENOSPC {
+        r = -EAGAIN;
+    }
+    ret(r)
+}
+
+/// grantpt(3): a no-op on Linux devpts — the slave is created with the
+/// right owner/mode by the kernel at unlockpt/open time (musl's grantpt
+/// is the same empty function; there is no pt_chown helper here).
+#[no_mangle]
+pub extern "C" fn steelc_grantpt(_fd: c_int) -> c_int {
+    0
+}
+
+/// unlockpt(3): ioctl TIOCSPTLCK with 0.
+#[no_mangle]
+pub extern "C" fn steelc_unlockpt(fd: c_int) -> c_int {
+    let unlock: c_int = 0;
+    // SAFETY: local int argument.
+    ret(unsafe { steelc_sys::ioctl(fd, TIOCSPTLCK, &raw const unlock as usize) })
+}
+
+/// Format "/dev/pts/N" into `out`; returns the byte length (no NUL).
+fn pts_path(out: &mut [u8; 24], n: u32) -> usize {
+    let mut p = 0;
+    for &b in b"/dev/pts/" {
+        out[p] = b;
+        p += 1;
+    }
+    let start = p;
+    let mut v = n;
+    loop {
+        out[p] = b'0' + (v % 10) as u8;
+        p += 1;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    out[start..p].reverse();
+    p
+}
+
+/// ptsname_r(3): TIOCGPTN -> "/dev/pts/N", bounds-checked. Returns an
+/// errno value directly (0 on success), musl's __ptsname_r shape.
+///
+/// # Safety
+/// `buf` NULL (reports ERANGE) or valid for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_ptsname_r(fd: c_int, buf: *mut c_char, len: usize) -> c_int {
+    let len = if buf.is_null() { 0 } else { len };
+    let mut pty: c_int = 0;
+    // SAFETY: local int out-parameter.
+    let r = unsafe { steelc_sys::ioctl(fd, TIOCGPTN, &raw mut pty as usize) };
+    if r < 0 {
+        return -(r as i32);
+    }
+    let mut tmp = [0u8; 24];
+    let n = pts_path(&mut tmp, pty as u32);
+    if n + 1 > len {
+        return err::ERANGE;
+    }
+    // SAFETY: n+1 <= len bytes of caller buffer.
+    unsafe {
+        core::ptr::copy_nonoverlapping(tmp.as_ptr(), buf.cast(), n);
+        *buf.add(n) = 0;
+    }
+    0
+}
+
+/// ptsname(3): ptsname_r over the libc-internal static buffer (POSIX
+/// allows the shared buffer; _r is the thread-safe form).
+#[no_mangle]
+pub extern "C" fn steelc_ptsname(fd: c_int) -> *mut c_char {
+    static mut PTSBUF: [u8; 24] = [0; 24];
+    let buf = &raw mut PTSBUF;
+    // SAFETY: the static is only touched through this non-reentrant API.
+    let e = unsafe { steelc_ptsname_r(fd, buf.cast(), 24) };
+    if e != 0 {
+        steelc_rt::errno::set(e);
+        return core::ptr::null_mut();
+    }
+    buf.cast()
+}
+
+/// openpty(3): open master, unlock, open the slave, apply tio/ws (musl).
+///
+/// # Safety
+/// `pm`/`ps` valid ints; `name` NULL or a buffer of >= 20 bytes (the
+/// historic BSD contract); `tio`/`ws` NULL or valid.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_openpty(
+    pm: *mut c_int,
+    ps: *mut c_int,
+    name: *mut c_char,
+    tio: *const Termios,
+    ws: *const u8,
+) -> c_int {
+    const O_RDWR: usize = 0o2;
+    const O_NOCTTY: usize = 0o400;
+    const TCSANOW: c_int = 0;
+    // SAFETY: static NUL-terminated path.
+    let m =
+        unsafe { steelc_sys::openat(AT_FDCWD, c"/dev/ptmx".as_ptr().cast(), O_RDWR | O_NOCTTY, 0) };
+    if m < 0 {
+        return ret(m);
+    }
+    let unlock: c_int = 0;
+    let mut n: c_int = 0;
+    // SAFETY: local int arguments.
+    let bad = unsafe {
+        steelc_sys::ioctl(m as i32, TIOCSPTLCK, &raw const unlock as usize) < 0
+            || steelc_sys::ioctl(m as i32, TIOCGPTN, &raw mut n as usize) < 0
+    };
+    let mut tmp = [0u8; 24];
+    let plen = pts_path(&mut tmp, n as u32);
+    let s = if bad {
+        -1
+    } else {
+        // SAFETY: tmp is NUL-terminated (zero-init past plen).
+        let s = unsafe { steelc_sys::openat(AT_FDCWD, tmp.as_ptr(), O_RDWR | O_NOCTTY, 0) };
+        if s < 0 {
+            steelc_rt::errno::set(-(s as i32));
+        }
+        s
+    };
+    if bad || s < 0 {
+        steelc_sys::close(m);
+        return -1;
+    }
+    if !name.is_null() {
+        // SAFETY: caller contract (>= 20-byte buffer, path fits).
+        unsafe {
+            core::ptr::copy_nonoverlapping(tmp.as_ptr(), name.cast(), plen);
+            *name.add(plen) = 0;
+        }
+    }
+    if !tio.is_null() {
+        // SAFETY: caller contract.
+        unsafe { steelc_tcsetattr(s as c_int, TCSANOW, tio.cast()) };
+    }
+    if !ws.is_null() {
+        // SAFETY: caller contract (valid struct winsize).
+        unsafe { steelc_sys::ioctl(s as i32, TIOCSWINSZ, ws as usize) };
+    }
+    // SAFETY: caller contract.
+    unsafe {
+        *pm = m as c_int;
+        *ps = s as c_int;
+    }
+    0
+}
+
+/// login_tty(3): new session, controlling tty, stdio on the tty (musl).
+#[no_mangle]
+pub extern "C" fn steelc_login_tty(fd: c_int) -> c_int {
+    steelc_sys::setsid();
+    // SAFETY: NULL argument per the TIOCSCTTY contract.
+    let r = unsafe { steelc_sys::ioctl(fd, TIOCSCTTY, 0) };
+    if r < 0 {
+        return ret(r);
+    }
+    steelc_dup2(fd, 0);
+    steelc_dup2(fd, 1);
+    steelc_dup2(fd, 2);
+    if fd > 2 {
+        steelc_sys::close(fd as isize);
+    }
+    0
+}
+
+/// forkpty(3): openpty + fork + login_tty in the child, with musl's
+/// close-on-error pipe dance so a failed login_tty reports through the
+/// parent's errno instead of a half-dead child.
+///
+/// # Safety
+/// As openpty; fork contract.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_forkpty(
+    pm: *mut c_int,
+    name: *mut c_char,
+    tio: *const Termios,
+    ws: *const u8,
+) -> i64 {
+    const SIG_BLOCK: i32 = 0;
+    const SIG_SETMASK: i32 = 2;
+    const O_CLOEXEC: usize = 0o2000000;
+    let mut m: c_int = 0;
+    let mut s: c_int = 0;
+    // SAFETY: caller contract.
+    if unsafe { steelc_openpty(&raw mut m, &raw mut s, name, tio, ws) } < 0 {
+        return -1;
+    }
+
+    let allset: u64 = !0;
+    let mut oldset: u64 = 0;
+    // SAFETY: local sigsets.
+    unsafe { steelc_sys::rt_sigprocmask(SIG_BLOCK, &allset, &mut oldset) };
+
+    let mut p = [0i32; 2];
+    let mut pid: i64 = -1;
+    // SAFETY: local fd pair.
+    if unsafe { steelc_sys::pipe2_raw(p.as_mut_ptr(), O_CLOEXEC) } == 0 {
+        // SAFETY: fork contract (runs atfork handlers like fork(3)).
+        pid = unsafe { crate::process::steelc_fork() };
+        if pid == 0 {
+            // Child.
+            steelc_sys::close(m as isize);
+            steelc_sys::close(p[0] as isize);
+            if steelc_login_tty(s) != 0 {
+                let e = steelc_rt::errno::get().to_ne_bytes();
+                steelc_sys::write(p[1] as isize, &e);
+                steelc_sys::exit_group(127);
+            }
+            steelc_sys::close(p[1] as isize);
+            // SAFETY: restore the pre-fork mask in the child.
+            unsafe { steelc_sys::rt_sigprocmask(SIG_SETMASK, &oldset, core::ptr::null_mut()) };
+            return 0;
+        }
+        // Parent.
+        steelc_sys::close(s as isize);
+        steelc_sys::close(p[1] as isize);
+        let mut ecb = [0u8; 4];
+        if pid > 0 && steelc_sys::read(p[0] as isize, &mut ecb) > 0 {
+            let mut status = 0;
+            steelc_sys::wait4(pid as isize, &mut status, 0);
+            pid = -1;
+            steelc_rt::errno::set(i32::from_ne_bytes(ecb));
+        }
+        steelc_sys::close(p[0] as isize);
+    } else {
+        steelc_sys::close(s as isize);
+    }
+
+    if pid > 0 {
+        // SAFETY: caller contract.
+        unsafe { *pm = m };
+    } else {
+        steelc_sys::close(m as isize);
+    }
+    // SAFETY: restore the caller's mask.
+    unsafe { steelc_sys::rt_sigprocmask(SIG_SETMASK, &oldset, core::ptr::null_mut()) };
+    pid
+}
+
+// termios field helpers (musl src/termios, MIT).
+
+const CBAUD: u32 = 0o10017;
+
+/// cfmakeraw(3).
+///
+/// # Safety
+/// `t` a valid struct termios.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_cfmakeraw(t: *mut Termios) {
+    const IGNBRK: u32 = 0o1;
+    const BRKINT: u32 = 0o2;
+    const PARMRK: u32 = 0o10;
+    const ISTRIP: u32 = 0o40;
+    const INLCR: u32 = 0o100;
+    const IGNCR: u32 = 0o200;
+    const ICRNL: u32 = 0o400;
+    const IXON: u32 = 0o2000;
+    const OPOST: u32 = 0o1;
+    const ISIG: u32 = 0o1;
+    const ICANON: u32 = 0o2;
+    const ECHO: u32 = 0o10;
+    const ECHONL: u32 = 0o100;
+    const IEXTEN: u32 = 0o100000;
+    const CSIZE: u32 = 0o60;
+    const PARENB: u32 = 0o400;
+    const CS8: u32 = 0o60;
+    const VTIME: usize = 5;
+    const VMIN: usize = 6;
+    // SAFETY: caller contract.
+    let t = unsafe { &mut *t };
+    t.c_iflag &= !(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+    t.c_oflag &= !OPOST;
+    t.c_lflag &= !(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+    t.c_cflag &= !(CSIZE | PARENB);
+    t.c_cflag |= CS8;
+    t.c_cc[VMIN] = 1;
+    t.c_cc[VTIME] = 0;
+}
+
+/// cfsetospeed(3): the speed is a Bxxx flag value inside CBAUD.
+///
+/// # Safety
+/// `t` a valid struct termios.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_cfsetospeed(t: *mut Termios, speed: u32) -> c_int {
+    if speed & !CBAUD != 0 {
+        steelc_rt::errno::set(err::EINVAL);
+        return -1;
+    }
+    // SAFETY: caller contract.
+    let t = unsafe { &mut *t };
+    t.c_cflag &= !CBAUD;
+    t.c_cflag |= speed;
+    0
+}
+
+/// cfsetispeed(3): 0 keeps the output speed (musl).
+///
+/// # Safety
+/// `t` a valid struct termios.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_cfsetispeed(t: *mut Termios, speed: u32) -> c_int {
+    if speed == 0 {
+        0
+    } else {
+        // SAFETY: caller contract.
+        unsafe { steelc_cfsetospeed(t, speed) }
+    }
+}
+
+/// cfgetospeed(3).
+///
+/// # Safety
+/// `t` a valid struct termios.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_cfgetospeed(t: *const Termios) -> u32 {
+    // SAFETY: caller contract.
+    unsafe { (*t).c_cflag & CBAUD }
+}
+
+/// cfgetispeed(3): same as the output speed (musl).
+///
+/// # Safety
+/// `t` a valid struct termios.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_cfgetispeed(t: *const Termios) -> u32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_cfgetospeed(t) }
+}
+
+/// tcflush(3): ioctl TCFLSH.
+#[no_mangle]
+pub extern "C" fn steelc_tcflush(fd: c_int, queue: c_int) -> c_int {
+    // SAFETY: integer argument.
+    ret(unsafe { steelc_sys::ioctl(fd, TCFLSH, queue as usize) })
+}
+
+/// tcdrain(3): ioctl TCSBRK with 1.
+#[no_mangle]
+pub extern "C" fn steelc_tcdrain(fd: c_int) -> c_int {
+    // SAFETY: integer argument.
+    ret(unsafe { steelc_sys::ioctl(fd, TCSBRK, 1) })
+}
+
+/// tcsendbreak(3): ioctl TCSBRK with 0 (a nonzero duration is
+/// implementation-defined and ignored, as in musl).
+#[no_mangle]
+pub extern "C" fn steelc_tcsendbreak(fd: c_int, _dur: c_int) -> c_int {
+    // SAFETY: integer argument.
+    ret(unsafe { steelc_sys::ioctl(fd, TCSBRK, 0) })
+}
+
+/// tcflow(3): ioctl TCXONC.
+#[no_mangle]
+pub extern "C" fn steelc_tcflow(fd: c_int, action: c_int) -> c_int {
+    // SAFETY: integer argument.
+    ret(unsafe { steelc_sys::ioctl(fd, TCXONC, action as usize) })
+}
+
+/// tcgetsid(3): ioctl TIOCGSID.
+#[no_mangle]
+pub extern "C" fn steelc_tcgetsid(fd: c_int) -> c_int {
+    let mut sid: c_int = 0;
+    // SAFETY: local int out-parameter.
+    let r = unsafe { steelc_sys::ioctl(fd, TIOCGSID, &raw mut sid as usize) };
+    if r < 0 {
+        return ret(r);
+    }
+    sid
+}

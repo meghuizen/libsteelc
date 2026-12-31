@@ -31,7 +31,8 @@ hybrid X25519+ML-KEM handshake) is release-blocking.
 Targets under `fuzz/fuzz_targets`: printf format parser, strtod, DNS wire
 parser (`dns_parse`), resolv.conf/nsswitch.conf (`resolv_conf`),
 hosts/services (`hosts_parse`), rtnetlink dump parser + getifaddrs/
-if_nameindex builders (`netlink_parse`), ld.so reloc parser. Corpus lives
+if_nameindex builders (`netlink_parse`), ld.so reloc parser, crypt
+setting-string parser (`crypt_setting`). Corpus lives
 in the repo; `cargo xtask fuzz --budget <min>` runs in CI.
 
 ## DNS resolver threat model
@@ -168,3 +169,38 @@ documented deviation: the alternatives are refusing backrefs entirely
   documented O(text x pattern) worst case; brackets follow POSIX (no
   backslash escapes inside).
 - mkstemp names come from getrandom, 100 attempts, O_EXCL.
+
+## crypt(): no DES, no MD5-crypt
+
+- crypt/crypt_r support sha256crypt ($5$), sha512crypt ($6$) and bcrypt
+  ($2a$/$2b$/$2x$/$2y$) only. DES, BSDi extended DES and MD5-crypt ($1$)
+  are deliberately absent: all three are brute-forceable at commodity
+  cost and keeping the implementations would be pure attack surface.
+  Requests for them return musl's "*" failure token (never NULL, never a
+  hash), which cannot compare equal to any stored hash.
+- musl's DoS caps are kept bit-for-bit: keys > 256 bytes are rejected
+  (the sha-crypt engines are O(klen^2)), sha-crypt rounds are clamped to
+  [1000, 9999999] with malformed rounds= strings rejected rather than
+  absorbed into the salt, bcrypt cost is bounded at two digits by the
+  setting grammar. Salt bytes '\n' and ':' (the /etc/shadow field
+  separators) are rejected.
+- Hash *verification* (comparing a computed hash against a stored one)
+  is the caller's job; `steelc_cstd::crypt::consttime_eq` is the
+  in-tree constant-time comparison used by our tests, so no branchy
+  memcmp lands in a verification path by accident.
+- The setting-string parsers are fuzzed (`crypt_setting` target), and
+  musl's runtime known-answer self-tests run after every real hash
+  (miscompile guard + scrubs the real key's state from the stack).
+
+## mqueue and SysV IPC edges
+
+- mq_open/mq_unlink validate names at the libc edge exactly like musl
+  validates shm names: leading slashes stripped, then no '/', not "."
+  or "..", <= NAME_MAX bytes (EINVAL/ENAMETOOLONG without a syscall).
+- mq_notify SIGEV_THREAD runs the callback on an rt-spawned thread with
+  all signals blocked (musl's model); the kernel's 32-byte cookie is
+  checked for the NOTIFY_WOKENUP tag before the callback runs, so a
+  removed/superseded registration never fires user code.
+- grantpt is a no-op: on Linux devpts the kernel creates the slave node
+  with the mounter's gid/mode; there is no setuid pt_chown helper in
+  libsteelc (musl's position).

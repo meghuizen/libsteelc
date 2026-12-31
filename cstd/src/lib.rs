@@ -13,6 +13,7 @@
 #![deny(missing_docs)]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
+pub mod crypt;
 pub mod ctype;
 pub mod env;
 pub mod exec;

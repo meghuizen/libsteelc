@@ -11,6 +11,7 @@ extern crate alloc as rust_alloc;
 use steelc_galloc as _;
 
 mod alloc;
+pub mod crypt;
 mod ctype;
 mod dirent;
 mod errno;
@@ -21,8 +22,9 @@ mod getopt;
 mod glob;
 mod ifaddrs;
 mod math;
+pub mod mqueue;
 mod netdb;
-pub(crate) mod posix;
+pub mod posix;
 mod process;
 mod pthread;
 mod pwd;
@@ -35,6 +37,7 @@ mod socket;
 mod stdio;
 mod stdlib;
 mod string;
+pub mod sysvipc;
 #[cfg(feature = "take-charge")]
 mod take_charge;
 mod time;

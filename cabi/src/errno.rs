@@ -19,6 +19,8 @@ pub mod err {
     pub const ENOTTY: i32 = 25;
     /// Result out of range.
     pub const ERANGE: i32 = 34;
+    /// File name too long.
+    pub const ENAMETOOLONG: i32 = 36;
     /// Function not implemented (syscall missing on this kernel).
     pub const ENOSYS: i32 = 38;
     /// Operation not supported.
