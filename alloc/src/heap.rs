@@ -42,6 +42,7 @@ impl Lock {
         self.0.store(0, Ordering::Release);
     }
 
+    #[inline]
     fn lock(&self) {
         if self
             .0
@@ -50,6 +51,11 @@ impl Lock {
         {
             return;
         }
+        self.lock_slow();
+    }
+
+    #[cold]
+    fn lock_slow(&self) {
         for _ in 0..64 {
             core::hint::spin_loop();
             if self
@@ -495,8 +501,13 @@ fn free_small(region: *mut Region, addr: usize) {
                         prefetch(upcoming as *const u8);
                     }
                     slots.quarantine_insert(slot); // traps on double free
-                                                   // Zero-on-free (SECURITY.md); keeps free memory zero.
-                    core::ptr::write_bytes(addr as *mut u8, 0, size);
+                                                   // Zero-on-free for small classes (SECURITY.md); keeps
+                                                   // free memory of classes up to ZERO_MAX zero. Larger
+                                                   // classes skip it, like the cross-shard path: calloc
+                                                   // zeroes them at allocation (lib.rs invariant).
+                    if size <= ZERO_MAX {
+                        core::ptr::write_bytes(addr as *mut u8, 0, size);
+                    }
                     let evict = heap.ring[heap.ring_pos];
                     heap.ring[heap.ring_pos] = QEntry { slab: meta, slot };
                     heap.ring_pos = (heap.ring_pos + 1) % RING;
