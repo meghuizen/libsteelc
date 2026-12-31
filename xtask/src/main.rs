@@ -716,6 +716,8 @@ const LIBC_TEST_SUBSET: &[&str] = &[
     "string_memmem",
     "qsort",
     "random",
+    "fnmatch",
+    "time",
 ];
 
 /// Build and run the libc-test subset against dist/<host>/lib/libc.a and
@@ -891,5 +893,139 @@ fn smoke() -> i32 {
         }
     }
     eprintln!("smoke: zlib ok (self-test + roundtrip, host gunzip validates)");
+    if std::path::Path::new("tests/smoke/busybox/upstream/Makefile").is_file() {
+        return smoke_busybox(&triple, &lib);
+    }
+    eprintln!("(busybox smoke skipped: run scripts/fetch-busybox.sh to enable)");
     0
+}
+
+/// busybox smoke: build a minimal applet set (steelc.config) against
+/// the take-charge sysroot headers, link by hand against libc.a and
+/// run the applets with verified output.
+fn smoke_busybox(triple: &str, lib: &str) -> i32 {
+    let bb = "tests/smoke/busybox/upstream";
+    let inc = std::fs::canonicalize(format!("dist/{triple}/include")).expect("include dir");
+    let lib_abs = std::fs::canonicalize(lib).expect("libc.a");
+    // Config: our checked-in applet selection.
+    if std::fs::copy("tests/smoke/busybox/steelc.config", format!("{bb}/.config")).is_err() {
+        eprintln!("smoke: cannot install steelc.config");
+        return 1;
+    }
+    let run_in = |dir: &str, prog: &str, args: &[&str]| -> bool {
+        matches!(
+            Command::new(prog).args(args).current_dir(dir).status(),
+            Ok(s) if s.success()
+        )
+    };
+    if !run_in(bb, "make", &["-s", "oldconfig"]) {
+        eprintln!("smoke: busybox oldconfig failed");
+        return 1;
+    }
+    let extra = format!(
+        "-nostdinc -I{} -D_GNU_SOURCE -fno-builtin -w",
+        inc.display()
+    );
+    if !run_in(
+        bb,
+        "make",
+        &[
+            "-j4",
+            "-s",
+            "CC=gcc",
+            &format!("EXTRA_CFLAGS={extra}"),
+            "busybox_unstripped",
+        ],
+    ) {
+        // trylink's own final link fails against glibc; the .o/.a files
+        // we need are still produced, so only the archives matter here.
+    }
+    // Manual link: applets + archives + our libc.a in one group.
+    let mut libs: Vec<String> = Vec::new();
+    for entry in walk_lib_a(std::path::Path::new(bb)) {
+        libs.push(entry);
+    }
+    if libs.is_empty() {
+        eprintln!("smoke: busybox archives missing (build failed?)");
+        return 1;
+    }
+    let mut link = Command::new("cc");
+    link.current_dir(bb)
+        .args([
+            "-static",
+            "-nostdlib",
+            "-fPIE",
+            "-Wl,-u,main",
+            "-Wl,--start-group",
+            "applets/built-in.o",
+        ])
+        .args(&libs)
+        .arg(lib_abs.as_os_str())
+        .args(["-Wl,--end-group", "-o", "bb_steelc"]);
+    if !matches!(link.status(), Ok(s) if s.success()) {
+        eprintln!("smoke: busybox link failed");
+        return 1;
+    }
+    // Applet symlinks + verified runs.
+    let applets = [
+        "echo", "true", "false", "pwd", "wc", "head", "basename", "cat",
+    ];
+    for a in applets {
+        let _ = std::fs::remove_file(format!("{bb}/{a}"));
+        if std::os::unix::fs::symlink("bb_steelc", format!("{bb}/{a}")).is_err() {
+            eprintln!("smoke: symlink {a} failed");
+            return 1;
+        }
+    }
+    let sh = |script: String| -> bool {
+        matches!(
+            Command::new("sh").args(["-ce", &script]).current_dir(bb).status(),
+            Ok(s) if s.success()
+        )
+    };
+    eprintln!("== busybox applets on our libc (echo/true/false/wc/head/basename/cat)");
+    let checks = [
+        r#"[ "$(./echo hello busybox)" = "hello busybox" ]"#,
+        r#"./true"#,
+        r#"! ./false"#,
+        r#"[ -n "$(./pwd)" ]"#,
+        r#"[ "$(printf 'a
+b
+c
+' | ./wc -l)" = "3" ]"#,
+        r#"[ "$(printf 'a
+b
+c
+' | ./head -n 2 | ./wc -l)" = "2" ]"#,
+        r#"[ "$(./basename /usr/lib/x.so.1)" = "x.so.1" ]"#,
+        r#"echo roundtrip > bb.txt && [ "$(./cat bb.txt)" = "roundtrip" ] && rm bb.txt"#,
+    ];
+    for c in checks {
+        if !sh(c.to_string()) {
+            eprintln!("smoke: busybox check failed: {c}");
+            return 1;
+        }
+    }
+    eprintln!("smoke: busybox ok ({} applets verified)", applets.len());
+    0
+}
+
+/// All lib.a archives under the busybox tree.
+fn walk_lib_a(root: &std::path::Path) -> Vec<String> {
+    let mut v = Vec::new();
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return v;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            v.extend(walk_lib_a(&p));
+        } else if p.file_name().is_some_and(|n| n == "lib.a") {
+            // Paths relative to the busybox dir for the link invocation.
+            if let Ok(rel) = p.strip_prefix("tests/smoke/busybox/upstream") {
+                v.push(rel.display().to_string());
+            }
+        }
+    }
+    v
 }

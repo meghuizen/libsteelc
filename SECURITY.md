@@ -88,3 +88,18 @@ documented deviation: the alternatives are refusing backrefs entirely
   env array is process-lifetime (musl's model). getenv takes no lock
   (POSIX). rand/random are musl's non-cryptographic generators; keys
   come from getrandom, never from these.
+
+## Signals and process surface
+
+- sigaction converts between musl's 128-byte sigset struct and the
+  kernel's 8-byte one; only signals 1-64 exist. The x86_64 restorer is
+  our own rt_sigreturn trampoline (SA_RESTORER), aarch64/riscv64 use
+  the kernel's.
+- getpwnam reads /etc/passwd with a bounded buffer (64 KiB cap, 1 KiB
+  line cap); malformed lines are skipped, never parsed partially. No
+  NSS, no dlopen, ever (musl's position).
+- glob/fnmatch: no recursion deeper than the pattern's segment count
+  (capped at 64), star backtracking is restart-at-last-star with a
+  documented O(text x pattern) worst case; brackets follow POSIX (no
+  backslash escapes inside).
+- mkstemp names come from getrandom, 100 attempts, O_EXCL.

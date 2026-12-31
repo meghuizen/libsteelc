@@ -340,6 +340,361 @@ pub unsafe fn unlink(path: *const u8) -> isize {
     unsafe { arch::syscall3(arch::nr::UNLINKAT, AT_FDCWD, path as usize, 0) }
 }
 
+/// fstatat(2)/newfstatat: the modern stat family primitive.
+///
+/// # Safety
+/// `path` NUL-terminated (or empty with AT_EMPTY_PATH); `buf` is a
+/// kernel `struct stat` (128+ bytes, arch layout == musl layout).
+pub unsafe fn fstatat(fd: i32, path: *const u8, buf: *mut u8, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::NEWFSTATAT,
+            fd as usize,
+            path as usize,
+            buf as usize,
+            flags as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// dup3(2).
+pub fn dup3(old: i32, new: i32, flags: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::DUP3, old as usize, new as usize, flags as usize) }
+}
+
+/// fcntl(2) raw.
+pub fn fcntl(fd: i32, cmd: i32, arg: usize) -> isize {
+    // SAFETY: arg interpretation is the kernel's per cmd; caller contract.
+    unsafe { arch::syscall3(arch::nr::FCNTL, fd as usize, cmd as usize, arg) }
+}
+
+/// ppoll(2) without sigmask (poll(2) semantics; NULL ts = infinite).
+///
+/// # Safety
+/// `fds` valid for `n` pollfd entries; `ts` NULL or a valid timespec.
+pub unsafe fn ppoll(fds: *mut u8, n: usize, ts: *const u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall6(arch::nr::PPOLL, fds as usize, n, ts as usize, 0, 8, 0) }
+}
+
+/// renameat2(2) with AT_FDCWD on both sides.
+///
+/// # Safety
+/// Both paths NUL-terminated.
+pub unsafe fn rename(old: *const u8, new: *const u8) -> isize {
+    const AT_FDCWD: usize = (-100isize) as usize;
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::RENAMEAT2,
+            AT_FDCWD,
+            old as usize,
+            AT_FDCWD,
+            new as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// execve(2). Returns only on failure (-errno).
+///
+/// # Safety
+/// C contract of execve.
+pub unsafe fn execve(path: *const u8, argv: *const *const u8, envp: *const *const u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::EXECVE,
+            path as usize,
+            argv as usize,
+            envp as usize,
+        )
+    }
+}
+
+/// chdir(2).
+///
+/// # Safety
+/// `path` NUL-terminated.
+pub unsafe fn chdir(path: *const u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::CHDIR, path as usize, 0, 0) }
+}
+
+/// fchdir(2).
+pub fn fchdir(fd: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::FCHDIR, fd as usize, 0, 0) }
+}
+
+/// chroot(2).
+///
+/// # Safety
+/// `path` NUL-terminated.
+pub unsafe fn chroot(path: *const u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::CHROOT, path as usize, 0, 0) }
+}
+
+/// getcwd(2).
+///
+/// # Safety
+/// `buf` valid for `n` bytes.
+pub unsafe fn getcwd(buf: *mut u8, n: usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::GETCWD, buf as usize, n, 0) }
+}
+
+/// socket(2).
+pub fn socket(domain: i32, ty: i32, proto: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe {
+        arch::syscall3(
+            arch::nr::SOCKET,
+            domain as usize,
+            ty as usize,
+            proto as usize,
+        )
+    }
+}
+
+/// bind(2).
+///
+/// # Safety
+/// `addr` valid for `len` bytes.
+pub unsafe fn bind(fd: i32, addr: *const u8, len: usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::BIND, fd as usize, addr as usize, len) }
+}
+
+/// listen(2).
+pub fn listen(fd: i32, backlog: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::LISTEN, fd as usize, backlog as usize, 0) }
+}
+
+/// sendto(2).
+///
+/// # Safety
+/// `buf` valid for `len`; `addr` NULL or valid for `alen`.
+pub unsafe fn sendto(
+    fd: i32,
+    buf: *const u8,
+    len: usize,
+    flags: i32,
+    addr: *const u8,
+    alen: usize,
+) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::SENDTO,
+            fd as usize,
+            buf as usize,
+            len,
+            flags as usize,
+            addr as usize,
+            alen,
+        )
+    }
+}
+
+/// rt_sigaction(2); sigsetsize fixed at 8 (Linux sigset).
+///
+/// # Safety
+/// `act`/`old` NULL or valid kernel sigaction structs.
+pub unsafe fn rt_sigaction(sig: i32, act: *const u8, old: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::RT_SIGACTION,
+            sig as usize,
+            act as usize,
+            old as usize,
+            8,
+            0,
+            0,
+        )
+    }
+}
+
+/// rt_sigprocmask(2); sigsetsize 8.
+///
+/// # Safety
+/// `set`/`old` NULL or valid 8-byte sigsets.
+pub unsafe fn rt_sigprocmask(how: i32, set: *const u64, old: *mut u64) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::RT_SIGPROCMASK,
+            how as usize,
+            set as usize,
+            old as usize,
+            8,
+            0,
+            0,
+        )
+    }
+}
+
+/// rt_sigsuspend(2); sigsetsize 8.
+///
+/// # Safety
+/// `mask` is a valid 8-byte sigset.
+pub unsafe fn rt_sigsuspend(mask: *const u64) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::RT_SIGSUSPEND, mask as usize, 8, 0) }
+}
+
+/// getdents64(2).
+///
+/// # Safety
+/// `buf` valid for `n` writable bytes.
+pub unsafe fn getdents64(fd: i32, buf: *mut u8, n: usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::GETDENTS64, fd as usize, buf as usize, n) }
+}
+
+/// umask(2).
+pub fn umask(mask: u32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::UMASK, mask as usize, 0, 0) }
+}
+
+/// gettimeofday(2).
+///
+/// # Safety
+/// `tv` NULL or valid timeval; tz ignored (NULL).
+pub unsafe fn gettimeofday(tv: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::GETTIMEOFDAY, tv as usize, 0, 0) }
+}
+
+/// settimeofday(2).
+///
+/// # Safety
+/// `tv` NULL or valid timeval.
+pub unsafe fn settimeofday(tv: *const u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::SETTIMEOFDAY, tv as usize, 0, 0) }
+}
+
+/// times(2).
+///
+/// # Safety
+/// `buf` NULL or a valid struct tms.
+pub unsafe fn times(buf: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::TIMES, buf as usize, 0, 0) }
+}
+
+/// ioctl(2) raw.
+///
+/// # Safety
+/// `arg` per the request's contract.
+pub unsafe fn ioctl(fd: i32, req: usize, arg: usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::IOCTL, fd as usize, req, arg) }
+}
+
+/// readlinkat(2) with AT_FDCWD.
+///
+/// # Safety
+/// `path` NUL-terminated; `buf` valid for `n` bytes.
+pub unsafe fn readlink(path: *const u8, buf: *mut u8, n: usize) -> isize {
+    const AT_FDCWD: usize = (-100isize) as usize;
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::READLINKAT,
+            AT_FDCWD,
+            path as usize,
+            buf as usize,
+            n,
+            0,
+            0,
+        )
+    }
+}
+
+/// Identity getters (never fail).
+pub fn getuid() -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::GETUID, 0, 0, 0) }
+}
+/// geteuid(2).
+pub fn geteuid() -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::GETEUID, 0, 0, 0) }
+}
+/// getgid(2).
+pub fn getgid() -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::GETGID, 0, 0, 0) }
+}
+/// getegid(2).
+pub fn getegid() -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::GETEGID, 0, 0, 0) }
+}
+/// getppid(2).
+pub fn getppid() -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::GETPPID, 0, 0, 0) }
+}
+/// setuid(2).
+pub fn setuid(uid: u32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::SETUID, uid as usize, 0, 0) }
+}
+/// setgid(2).
+pub fn setgid(gid: u32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::SETGID, gid as usize, 0, 0) }
+}
+/// seteuid via setresuid(-1, euid, -1) (musl).
+pub fn seteuid(euid: u32) -> isize {
+    let m1 = usize::MAX;
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::SETRESUID, m1, euid as usize, m1) }
+}
+/// setegid via setresgid(-1, egid, -1) (musl).
+pub fn setegid(egid: u32) -> isize {
+    let m1 = usize::MAX;
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::SETRESGID, m1, egid as usize, m1) }
+}
+
+/// sched_getaffinity(2): CPU count helper; returns the kernel mask size
+/// result or -errno.
+///
+/// # Safety
+/// `mask` valid for `size` bytes.
+pub unsafe fn sched_getaffinity(pid: i32, size: usize, mask: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::SCHED_GETAFFINITY,
+            pid as usize,
+            size,
+            mask as usize,
+        )
+    }
+}
+
+/// tgkill(2) to the calling thread (raise). Returns 0 or -errno.
+pub fn tgkill_self(sig: i32) -> isize {
+    let pid = getpid();
+    let tid = gettid();
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::TGKILL, pid as usize, tid as usize, sig as usize) }
+}
+
 /// getpid(2).
 pub fn getpid() -> isize {
     // SAFETY: no pointers.
@@ -627,6 +982,16 @@ pub fn pipe2(extra_flags: usize) -> Result<(i32, i32), isize> {
     } else {
         Err(r)
     }
+}
+
+/// pipe2(2) with caller-controlled flags (no implied O_CLOEXEC):
+/// POSIX pipe() needs inheritable fds. Returns 0 or -errno.
+///
+/// # Safety
+/// `fds` valid for two i32s.
+pub unsafe fn pipe2_raw(fds: *mut i32, flags: usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::PIPE2, fds as usize, flags, 0) }
 }
 
 /// lseek(2). whence: 0 SET, 1 CUR, 2 END. Returns offset or -errno.

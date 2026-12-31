@@ -12,15 +12,23 @@ use steelc_galloc as _;
 
 mod alloc;
 mod ctype;
+mod dirent;
 mod errno;
+mod getopt;
+mod glob;
+mod posix;
 mod process;
 mod pthread;
+mod pwd;
 mod regex;
+pub mod setjmp;
+mod signal;
 mod stdio;
 mod stdlib;
 mod string;
 #[cfg(feature = "take-charge")]
 mod take_charge;
+mod time;
 mod unistd;
 mod wchar;
 

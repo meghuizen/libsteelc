@@ -15,9 +15,14 @@
 
 pub mod ctype;
 pub mod env;
+pub mod fnmatch;
+pub mod getopt;
+pub mod glob;
 pub mod locale;
 pub mod mb;
+pub mod pwd;
 pub mod qsort;
 pub mod rand;
 pub mod random;
 pub mod sigstr;
+pub mod time;

@@ -8,7 +8,13 @@ pub mod err {
     /// Out of memory.
     pub const ENOMEM: i32 = 12;
     /// Invalid argument.
+    /// Device or resource busy.
+    pub const EBUSY: i32 = 16;
+    /// File exists.
+    pub const EEXIST: i32 = 17;
     pub const EINVAL: i32 = 22;
+    /// Inappropriate ioctl for device.
+    pub const ENOTTY: i32 = 25;
     /// Result out of range.
     pub const ERANGE: i32 = 34;
     /// Illegal byte sequence.

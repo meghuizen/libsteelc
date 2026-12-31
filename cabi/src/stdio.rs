@@ -720,3 +720,207 @@ pub unsafe extern "C" fn steelc_perror(msg: *const u8) {
         steelc_fputs(c"\n".as_ptr().cast(), f);
     }
 }
+
+/// Sink writing straight to an fd (dprintf).
+struct FdSink {
+    fd: i32,
+    err: bool,
+}
+
+impl Sink for FdSink {
+    fn put(&mut self, s: &[u8]) -> bool {
+        let mut off = 0;
+        while off < s.len() {
+            let n = steelc_sys::write(self.fd as isize, &s[off..]);
+            if n <= 0 {
+                self.err = true;
+                return false;
+            }
+            off += n as usize;
+        }
+        true
+    }
+}
+
+/// Sink appending into a growing malloc'd buffer (vasprintf).
+struct MallocSink {
+    p: *mut u8,
+    len: usize,
+    cap: usize,
+    oom: bool,
+}
+
+impl Sink for MallocSink {
+    fn put(&mut self, s: &[u8]) -> bool {
+        if self.len + s.len() + 1 > self.cap {
+            let ncap = (self.len + s.len() + 1).next_power_of_two().max(64);
+            let np = steelc_alloc::malloc(ncap);
+            if np.is_null() {
+                self.oom = true;
+                return false;
+            }
+            // SAFETY: old buffer holds len bytes.
+            if !self.p.is_null() {
+                // SAFETY: old buffer holds len bytes.
+                unsafe { core::ptr::copy_nonoverlapping(self.p, np, self.len) };
+                steelc_alloc::free(self.p.cast());
+            }
+            self.p = np;
+            self.cap = ncap;
+        }
+        // SAFETY: capacity ensured.
+        unsafe { core::ptr::copy_nonoverlapping(s.as_ptr(), self.p.add(self.len), s.len()) };
+        self.len += s.len();
+        true
+    }
+}
+
+/// vdprintf(3).
+///
+/// # Safety
+/// C contract of vdprintf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_vdprintf(fd: i32, fmt: *const u8, mut ap: VaList) -> i32 {
+    // SAFETY: caller contract.
+    let fmt = unsafe { core::slice::from_raw_parts(fmt, cstr_len(fmt)) };
+    let mut sink = FdSink { fd, err: false };
+    let r = sfmt::format(fmt, &mut VaArgs(&mut ap), &mut sink);
+    if sink.err {
+        return -1;
+    }
+    to_c_count(r)
+}
+
+/// dprintf(3).
+///
+/// # Safety
+/// C contract of dprintf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_dprintf(fd: i32, fmt: *const u8, args: ...) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_vdprintf(fd, fmt, args) }
+}
+
+/// vasprintf(3): formatted print into a fresh malloc'd string.
+///
+/// # Safety
+/// C contract of vasprintf (`out` receives the pointer).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_vasprintf(
+    out: *mut *mut u8,
+    fmt: *const u8,
+    mut ap: VaList,
+) -> i32 {
+    // SAFETY: caller contract.
+    let fmt = unsafe { core::slice::from_raw_parts(fmt, cstr_len(fmt)) };
+    let mut sink = MallocSink {
+        p: core::ptr::null_mut(),
+        len: 0,
+        cap: 0,
+        oom: false,
+    };
+    let r = sfmt::format(fmt, &mut VaArgs(&mut ap), &mut sink);
+    if sink.oom {
+        if !sink.p.is_null() {
+            steelc_alloc::free(sink.p.cast());
+        }
+        // SAFETY: out valid per contract.
+        unsafe { *out = core::ptr::null_mut() };
+        steelc_rt::errno::set(crate::errno::err::ENOMEM);
+        return -1;
+    }
+    if sink.p.is_null() {
+        // Empty result: still a valid allocation.
+        sink.p = steelc_alloc::malloc(1);
+        if sink.p.is_null() {
+            // SAFETY: out valid per contract.
+            unsafe { *out = core::ptr::null_mut() };
+            return -1;
+        }
+    }
+    // SAFETY: cap > len (put keeps one spare byte).
+    unsafe {
+        *sink.p.add(sink.len) = 0;
+        *out = sink.p;
+    }
+    to_c_count(r)
+}
+
+/// asprintf(3).
+///
+/// # Safety
+/// C contract of asprintf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_asprintf(out: *mut *mut u8, fmt: *const u8, args: ...) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_vasprintf(out, fmt, args) }
+}
+
+/// Unlocked stdio: our streams lock internally per call, so the
+/// _unlocked names delegate to the locked implementations (correct,
+/// just not faster; TODO phase 2: real lock elision via flockfile).
+///
+/// # Safety
+/// As fputs.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_fputs_unlocked(s: *const u8, f: *mut File) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_fputs(s, f) }
+}
+
+/// getc_unlocked(3).
+///
+/// # Safety
+/// As fgetc.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_getc_unlocked(f: *mut File) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_fgetc(f) }
+}
+
+/// putc_unlocked(3).
+///
+/// # Safety
+/// As fputc.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_putc_unlocked(c: i32, f: *mut File) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_fputc(c, f) }
+}
+
+/// putchar_unlocked(3).
+#[no_mangle]
+pub extern "C" fn steelc_putchar_unlocked(c: i32) -> i32 {
+    // SAFETY: stdout is open.
+    unsafe { steelc_putchar(c) }
+}
+
+/// ferror_unlocked(3).
+///
+/// # Safety
+/// As ferror.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_ferror_unlocked(f: *mut File) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_ferror(f) }
+}
+
+/// fileno_unlocked(3).
+///
+/// # Safety
+/// As fileno.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_fileno_unlocked(f: *mut File) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_fileno(f) }
+}
+
+/// feof_unlocked(3).
+///
+/// # Safety
+/// As feof.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_feof_unlocked(f: *mut File) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_feof(f) }
+}

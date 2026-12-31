@@ -26,6 +26,72 @@ pub mod nr {
     pub const GETPID: usize = 172;
     /// unlinkat(2)
     pub const UNLINKAT: usize = 35;
+    /// newfstatat(2)
+    pub const NEWFSTATAT: usize = 79;
+    /// dup3(2)
+    pub const DUP3: usize = 24;
+    /// fcntl(2)
+    pub const FCNTL: usize = 25;
+    /// ppoll(2)
+    pub const PPOLL: usize = 73;
+    /// renameat2(2)
+    pub const RENAMEAT2: usize = 276;
+    /// execve(2)
+    pub const EXECVE: usize = 221;
+    /// chdir(2)
+    pub const CHDIR: usize = 49;
+    /// fchdir(2)
+    pub const FCHDIR: usize = 50;
+    /// chroot(2)
+    pub const CHROOT: usize = 51;
+    /// getcwd(2)
+    pub const GETCWD: usize = 17;
+    /// socket(2)
+    pub const SOCKET: usize = 198;
+    /// bind(2)
+    pub const BIND: usize = 200;
+    /// listen(2)
+    pub const LISTEN: usize = 201;
+    /// sendto(2)
+    pub const SENDTO: usize = 206;
+    /// rt_sigaction(2)
+    pub const RT_SIGACTION: usize = 134;
+    /// rt_sigprocmask(2)
+    pub const RT_SIGPROCMASK: usize = 135;
+    /// rt_sigsuspend(2)
+    pub const RT_SIGSUSPEND: usize = 133;
+    /// getdents64(2)
+    pub const GETDENTS64: usize = 61;
+    /// umask(2)
+    pub const UMASK: usize = 166;
+    /// gettimeofday(2)
+    pub const GETTIMEOFDAY: usize = 169;
+    /// settimeofday(2)
+    pub const SETTIMEOFDAY: usize = 170;
+    /// times(2)
+    pub const TIMES: usize = 153;
+    /// getuid(2)
+    pub const GETUID: usize = 174;
+    /// geteuid(2)
+    pub const GETEUID: usize = 175;
+    /// getgid(2)
+    pub const GETGID: usize = 176;
+    /// getegid(2)
+    pub const GETEGID: usize = 177;
+    /// getppid(2)
+    pub const GETPPID: usize = 173;
+    /// setuid(2)
+    pub const SETUID: usize = 146;
+    /// setgid(2)
+    pub const SETGID: usize = 144;
+    /// setresuid(2)
+    pub const SETRESUID: usize = 147;
+    /// setresgid(2)
+    pub const SETRESGID: usize = 149;
+    /// readlinkat(2)
+    pub const READLINKAT: usize = 78;
+    /// sched_getaffinity(2)
+    pub const SCHED_GETAFFINITY: usize = 123;
     /// set_tid_address(2)
     pub const SET_TID_ADDRESS: usize = 96;
     /// clone(2)

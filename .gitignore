@@ -7,3 +7,4 @@
 /dist
 dist/
 /tests/smoke/zlib/upstream
+/tests/smoke/busybox/upstream
