@@ -13,6 +13,12 @@ crate-type = ["rlib"]
 [dependencies]
 steelc-simdstr = { path = "../simdstr" }
 steelc-alloc = { path = "../alloc" }
+steelc-sys = { path = "../sys" }
+
+[features]
+# Standalone staticlib build (cargo xtask dist): provides the panic handler.
+# Off for cargo check/test, where the host std already has one.
+freestanding = []
 
 [lints]
 workspace = true

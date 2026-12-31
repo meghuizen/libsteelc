@@ -11,7 +11,7 @@ fn main() {
         "check" => check(),
         "test" => test(rest),
         "abi-check" => abi_check(),
-        "dist" => todo_stage("dist: libc.a/libc.so/crt/sysroot per arch (phase 1, build-std)"),
+        "dist" => dist(rest),
         "smoke" => todo_stage(
             "smoke: busybox/zlib/sqlite + TLS (OpenSSL, rustls, X25519+ML-KEM) (phase 2+)",
         ),
@@ -124,6 +124,95 @@ fn bench(rest: &[String]) -> i32 {
     run("mallocbench (release)", c)
 }
 
+/// Build the distributable artifacts: the standalone staticlib (interim
+/// steelc_-prefixed surface) plus the C header under dist/<triple>/, and on
+/// a host build compile + run the C ABI smoke test against it.
+/// TODO phase 1: libc.a/libc.so/crt + full sysroot via build-std; libc-test.
+fn dist(rest: &[String]) -> i32 {
+    let target = rest
+        .iter()
+        .position(|a| a == "--target")
+        .and_then(|i| rest.get(i + 1))
+        .cloned();
+    let mut c = Command::new("cargo");
+    c.args([
+        "rustc",
+        "-p",
+        "steelc-cabi",
+        "--release",
+        "--crate-type",
+        "staticlib",
+        "--features",
+        "freestanding",
+    ]);
+    if let Some(t) = &target {
+        c.args(["--target", t]);
+    }
+    // The staticlib must never unwind into C; abort panics outright.
+    c.args(["--", "-Cpanic=abort"]);
+    let code = run("staticlib (release, freestanding)", c);
+    if code != 0 {
+        return code;
+    }
+
+    let triple = target.clone().unwrap_or_else(host_triple);
+    let built = match &target {
+        Some(t) => format!("target/{t}/release/libsteelc_cabi.a"),
+        None => "target/release/libsteelc_cabi.a".into(),
+    };
+    let lib_dir = format!("dist/{triple}/lib");
+    let inc_dir = format!("dist/{triple}/include");
+    for d in [&lib_dir, &inc_dir] {
+        if let Err(e) = std::fs::create_dir_all(d) {
+            eprintln!("dist: mkdir {d}: {e}");
+            return 1;
+        }
+    }
+    let lib = format!("{lib_dir}/libsteelc.a");
+    if let Err(e) = std::fs::copy(&built, &lib) {
+        eprintln!("dist: copy {built} -> {lib}: {e}");
+        return 1;
+    }
+    if let Err(e) = std::fs::copy("cabi/include/steelc.h", format!("{inc_dir}/steelc.h")) {
+        eprintln!("dist: copy header: {e}");
+        return 1;
+    }
+    eprintln!("dist: {lib} + {inc_dir}/steelc.h");
+
+    if target.is_some() {
+        eprintln!("dist: cross target — C smoke test skipped (TODO phase 1: cross cc + qemu)");
+        return 0;
+    }
+    // C ABI smoke: a real C compiler links a real C program against the
+    // artifact and runs it. This is the host gate for the exported surface.
+    let exe = "target/steelc_smoke";
+    let mut cc = Command::new("cc");
+    cc.args([
+        "tests/smoke/steelc_smoke.c",
+        &format!("-I{inc_dir}"),
+        &lib,
+        "-o",
+        exe,
+    ]);
+    let code = run("cc smoke (link against dist staticlib)", cc);
+    if code != 0 {
+        return code;
+    }
+    run("steelc_smoke (run)", Command::new(exe))
+}
+
+/// The host target triple, from `rustc -vV`.
+fn host_triple() -> String {
+    let out = Command::new("rustc")
+        .arg("-vV")
+        .output()
+        .expect("rustc -vV");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix("host: ").map(str::to_string))
+        .expect("host triple in rustc -vV")
+}
+
 fn abi_check() -> i32 {
     eprintln!("== abi-check: diff symbols+layouts against headers/musl (scripts/fetch-musl.sh)");
     eprintln!("TODO phase 1: verify::symbol_coverage + layout diff; fails on any deviation.");
@@ -151,6 +240,13 @@ fn ci(rest: &[String]) -> i32 {
     let fast_args = ["--fast".to_string()];
     let c = test(if full { &[] } else { &fast_args });
     if c != 0 {
+        return c;
+    }
+    // Host dist + C ABI smoke: the exported surface linked and exercised by
+    // a real C compiler.
+    let c = dist(&[]);
+    if c != 0 {
+        eprintln!("ci: stage dist failed");
         return c;
     }
     eprintln!("(hardening/smoke/bench/fuzz stages follow the phasing; see docs/)");
