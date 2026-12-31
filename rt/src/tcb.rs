@@ -61,6 +61,8 @@ pub struct Tcb {
     pub retval: usize,
     /// Intrusive link for the retired-mapping cache (rt::thread).
     pub cache_next: AtomicUsize,
+    /// Cancellation word (pthread layer: pending/disabled bits).
+    pub cancel: AtomicU32,
     /// rseq(2) area (registered best-effort at thread start; internal
     /// only, the musl ABI exports nothing rseq).
     pub rseq: RseqArea,

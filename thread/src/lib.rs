@@ -13,14 +13,19 @@
 //!   when someone actually sleeps.
 //! - Thread identity must be O(1): pthread_t is the TCB pointer.
 //!
-//! TODO phase C remainder: recursive/errorcheck mutex types, timedlock,
-//! rwlock/barrier/spinlock, cond clock attrs + FUTEX_REQUEUE, cancellation.
+//! TODO phase C remainder: priority protocols, robust mutexes, timed
+//! rwlock, kick-out-of-syscall cancellation (signal tier), cleanup
+//! handlers (take-charge headers).
 #![no_std]
 
+pub mod barrier;
+pub mod cancel;
 pub mod cond;
 pub mod mutex;
 pub mod once;
 pub mod pthread;
+pub mod rwlock;
+pub mod spin;
 pub mod tsd;
 
 /// musl's EBUSY.
@@ -33,3 +38,9 @@ pub const EAGAIN: i32 = 11;
 pub const ESRCH: i32 = 3;
 /// musl's ENOMEM.
 pub const ENOMEM: i32 = 12;
+/// musl's EPERM.
+pub const EPERM: i32 = 1;
+/// musl's EDEADLK.
+pub const EDEADLK: i32 = 35;
+/// musl's ETIMEDOUT.
+pub const ETIMEDOUT: i32 = 110;

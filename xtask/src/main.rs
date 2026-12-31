@@ -213,7 +213,6 @@ fn dist(rest: &[String]) -> i32 {
     cc.args([
         "-static",
         "-nostdlib",
-        "-fno-stack-protector", // ssp symbols join the phase-C pthread surface
         "tests/smoke/boot.c",
         &format!("-I{inc_dir}"),
         &lib,

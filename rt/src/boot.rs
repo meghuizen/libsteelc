@@ -50,6 +50,18 @@ core::arch::global_asm!(
     "unimp",
 );
 
+/// Stack-protector guard for arches/compilers that use the global symbol
+/// (aarch64/riscv64; x86_64 reads the TCB canary at %fs:0x28 instead).
+/// Written once during bring-up, before any protected frame returns.
+#[unsafe(no_mangle)]
+static mut __stack_chk_guard: usize = 0;
+
+/// A smashed stack is a process-fatal event; no unwinding, no recovery.
+#[unsafe(no_mangle)]
+extern "C" fn __stack_chk_fail() -> ! {
+    sys::trap()
+}
+
 struct MainTcb(UnsafeCell<MaybeUninit<Tcb>>);
 // SAFETY: written once during single-threaded bring-up, then owned by the
 // main thread.
@@ -115,6 +127,10 @@ unsafe extern "C" fn __steelc_start_main(sp: *const usize) -> ! {
         // Best-effort rseq for the main thread (step: rt-design, threads).
         sys::rseq_register((*tcb).rseq.0.as_mut_ptr(), 32);
     }
+
+    // Step 5: the global ssp guard shares the TCB canary's entropy draw.
+    // SAFETY: single-threaded bring-up; no protected frame has run yet.
+    unsafe { __stack_chk_guard = (*tcb).canary };
 
     // Step 6: hwcaps for dispatch (the RELRO seal joins with the simdstr
     // dispatch table, TODO phase 2 simdstr).

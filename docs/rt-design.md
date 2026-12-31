@@ -168,10 +168,20 @@ for correctness, only for distribution.
   retired default-geometry thread mappings (glibc stack-cache lesson;
   stack pages MADV_DONTNEED'd so reuse sees kernel-zeroed memory). The
   freestanding boot gate runs 4 threads over a contended mutex with no
-  host libc. Still TODO phase C: static-PIE self-reloc, AT_SECURE
-  decisions, vDSO parse, RELRO seal, ssp symbols (__stack_chk_*),
-  recursive/errorcheck mutexes, timedlock/timedwait + clocks,
-  rwlock/barrier/spinlock, FUTEX_REQUEUE broadcast, cancellation,
-  dlstart handoff for ld.
+  host libc. Since extended with: RECURSIVE/ERRORCHECK mutex types
+  (owner tid + depth), timedlock and cond timedwait on absolute deadlines
+  via FUTEX_WAIT_BITSET (condattr_setclock: REALTIME/MONOTONIC), rwlock
+  (musl's word encoding: reader count / writer marker / waiter bit),
+  barrier (generation futex, SERIAL_THREAD), spinlock, broadcast with
+  FUTEX_CMP_REQUEUE onto the associated mutex (recorded at wait; waiters
+  relock with the contended state so the baton keeps passing; falls back
+  to wake-all), a cooperative cancellation subset (cancel/setcancelstate/
+  testcancel — kicking a thread out of a blocking syscall needs the
+  signal tier, TODO phase D), and the ssp symbols (__stack_chk_guard
+  seeded from the TCB canary draw at boot, __stack_chk_fail -> trap; the
+  freestanding boot test now compiles with the default stack protector).
+  Still TODO phase C: static-PIE self-reloc, AT_SECURE decisions, vDSO
+  parse, RELRO seal, priority protocols, robust mutexes, timed rwlock,
+  cleanup handlers (take-charge headers), dlstart handoff for ld.
 - Per new arch: follow .claude/skills/add-architecture/SKILL.md — one Lanes
   impl, one sys arch module, one rt asm file, TLS row in the table above.

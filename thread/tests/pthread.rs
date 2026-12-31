@@ -240,3 +240,222 @@ fn create_join_churn_hits_cache() {
         assert_eq!(ret as usize, i + 1);
     }
 }
+
+#[test]
+fn recursive_mutex_depth() {
+    use steelc_thread::mutex::RECURSIVE;
+    let mut m: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+    m.init(RECURSIVE);
+    assert_eq!(m.lock(), 0);
+    assert_eq!(m.lock(), 0);
+    assert_eq!(m.trylock(), 0);
+    assert_eq!(m.unlock(), 0);
+    assert_eq!(m.unlock(), 0);
+    assert_eq!(m.unlock(), 0);
+    assert_eq!(m.destroy(), 0);
+}
+
+#[test]
+fn errorcheck_mutex_contracts() {
+    use steelc_thread::mutex::ERRORCHECK;
+    use steelc_thread::{EDEADLK, EPERM};
+    let mut m: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+    m.init(ERRORCHECK);
+    assert_eq!(m.unlock(), EPERM, "unlock while unowned");
+    assert_eq!(m.lock(), 0);
+    assert_eq!(m.lock(), EDEADLK, "relock by owner");
+    assert_eq!(m.unlock(), 0);
+}
+
+#[test]
+fn timedlock_times_out() {
+    use steelc_thread::ETIMEDOUT;
+    static TM: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+    assert_eq!(TM.lock(), 0); // this thread holds it
+    extern "C" fn blocked(_: *mut u8) -> *mut u8 {
+        let deadline = steelc_sys::clock_gettime_ns(steelc_sys::CLOCK_REALTIME) + 80_000_000;
+        let t0 = std::time::Instant::now();
+        let r = TM.timedlock(deadline);
+        assert_eq!(r, ETIMEDOUT);
+        assert!(t0.elapsed().as_millis() >= 60, "returned too early");
+        core::ptr::null_mut()
+    }
+    let mut t = 0usize;
+    assert_eq!(
+        pthread::create(&mut t, None, blocked, core::ptr::null_mut()),
+        0
+    );
+    assert_eq!(unsafe { pthread::join(t, None) }, 0);
+    TM.unlock();
+}
+
+#[test]
+fn cond_timedwait_times_out() {
+    use steelc_thread::ETIMEDOUT;
+    let mut c: Cond = unsafe { core::mem::transmute([0u8; 48]) };
+    c.init(0); // realtime
+    let m: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+    m.lock();
+    let deadline = steelc_sys::clock_gettime_ns(steelc_sys::CLOCK_REALTIME) + 60_000_000;
+    let t0 = std::time::Instant::now();
+    assert_eq!(c.timedwait(&m, deadline), ETIMEDOUT);
+    assert!(t0.elapsed().as_millis() >= 40);
+    m.unlock(); // timedwait relocked it (POSIX)
+}
+
+static RW: steelc_thread::rwlock::RwLock = unsafe { core::mem::transmute([0u8; 56]) };
+static RW_READERS: AtomicUsize = AtomicUsize::new(0);
+static RW_SUM: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn rw_reader(_: *mut u8) -> *mut u8 {
+    for _ in 0..2000 {
+        RW.rdlock();
+        RW_READERS.fetch_add(1, Ordering::AcqRel);
+        let v = RW_SUM.load(Ordering::Relaxed);
+        assert!(v.is_multiple_of(2), "read a half-written pair");
+        RW_READERS.fetch_sub(1, Ordering::AcqRel);
+        RW.unlock();
+    }
+    core::ptr::null_mut()
+}
+
+extern "C" fn rw_writer(_: *mut u8) -> *mut u8 {
+    for _ in 0..500 {
+        RW.wrlock();
+        assert_eq!(
+            RW_READERS.load(Ordering::Acquire),
+            0,
+            "reader inside wrlock"
+        );
+        // Write a torn-looking pair that only the lock keeps atomic.
+        let v = RW_SUM.load(Ordering::Relaxed);
+        RW_SUM.store(v + 1, Ordering::Relaxed);
+        RW_SUM.store(v + 2, Ordering::Relaxed);
+        RW.unlock();
+    }
+    core::ptr::null_mut()
+}
+
+#[test]
+fn rwlock_readers_and_writers() {
+    let mut ts = [0usize; 6];
+    for (i, t) in ts.iter_mut().enumerate() {
+        let f: extern "C" fn(*mut u8) -> *mut u8 = if i < 4 { rw_reader } else { rw_writer };
+        assert_eq!(pthread::create(t, None, f, core::ptr::null_mut()), 0);
+    }
+    for t in ts {
+        assert_eq!(unsafe { pthread::join(t, None) }, 0);
+    }
+    assert_eq!(RW_SUM.load(Ordering::Acquire), 2000);
+    assert_eq!(RW.destroy(), 0);
+    assert_eq!(RW.unlock(), steelc_thread::EPERM);
+}
+
+static BAR: steelc_thread::barrier::Barrier = unsafe { core::mem::transmute([0u8; 32]) };
+static BAR_PHASE: AtomicUsize = AtomicUsize::new(0);
+static BAR_SERIALS: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn barrier_worker(_: *mut u8) -> *mut u8 {
+    for round in 1..=3usize {
+        BAR_PHASE.fetch_add(1, Ordering::AcqRel);
+        if BAR.wait() == steelc_thread::barrier::SERIAL_THREAD {
+            BAR_SERIALS.fetch_add(1, Ordering::AcqRel);
+        }
+        // Everyone must have arrived for this round before anyone leaves.
+        assert!(BAR_PHASE.load(Ordering::Acquire) >= round * 4);
+    }
+    core::ptr::null_mut()
+}
+
+#[test]
+fn barrier_releases_cohorts() {
+    // SAFETY: static storage; init before threads start.
+    unsafe {
+        let b = &BAR as *const _ as *mut steelc_thread::barrier::Barrier;
+        assert_eq!((*b).init(4), 0);
+    }
+    let mut ts = [0usize; 4];
+    for t in &mut ts {
+        assert_eq!(
+            pthread::create(t, None, barrier_worker, core::ptr::null_mut()),
+            0
+        );
+    }
+    for t in ts {
+        assert_eq!(unsafe { pthread::join(t, None) }, 0);
+    }
+    assert_eq!(
+        BAR_SERIALS.load(Ordering::Acquire),
+        3,
+        "one serial per round"
+    );
+    assert_eq!(BAR.destroy(), 0);
+}
+
+#[test]
+fn spinlock_basics() {
+    use steelc_thread::spin;
+    let s = AtomicU32::new(0);
+    assert_eq!(spin::lock(&s), 0);
+    assert_eq!(spin::trylock(&s), steelc_thread::EBUSY);
+    assert_eq!(spin::unlock(&s), 0);
+    assert_eq!(spin::trylock(&s), 0);
+    spin::unlock(&s);
+}
+
+static BCAST_M: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+static BCAST_C: Cond = unsafe { core::mem::transmute([0u8; 48]) };
+static BCAST_GO: AtomicUsize = AtomicUsize::new(0);
+static BCAST_WOKE: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn bcast_waiter(_: *mut u8) -> *mut u8 {
+    BCAST_M.lock();
+    while BCAST_GO.load(Ordering::Acquire) == 0 {
+        BCAST_C.wait(&BCAST_M);
+    }
+    BCAST_M.unlock();
+    BCAST_WOKE.fetch_add(1, Ordering::AcqRel);
+    core::ptr::null_mut()
+}
+
+#[test]
+fn broadcast_requeue_wakes_all() {
+    let mut ts = [0usize; 6];
+    for t in &mut ts {
+        assert_eq!(
+            pthread::create(t, None, bcast_waiter, core::ptr::null_mut()),
+            0
+        );
+    }
+    std::thread::sleep(std::time::Duration::from_millis(50)); // let them park
+    BCAST_M.lock();
+    BCAST_GO.store(1, Ordering::Release);
+    BCAST_C.broadcast(); // requeues 5 of 6 onto BCAST_M
+    BCAST_M.unlock();
+    for t in ts {
+        assert_eq!(unsafe { pthread::join(t, None) }, 0);
+    }
+    assert_eq!(BCAST_WOKE.load(Ordering::Acquire), 6);
+}
+
+extern "C" fn cancellee(_: *mut u8) -> *mut u8 {
+    loop {
+        // Cooperative cancellation point.
+        unsafe { steelc_thread::cancel::testcancel() };
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn cancel_at_testcancel() {
+    let mut t = 0usize;
+    assert_eq!(
+        pthread::create(&mut t, None, cancellee, core::ptr::null_mut()),
+        0
+    );
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(unsafe { steelc_thread::cancel::cancel(t) }, 0);
+    let mut ret: *mut u8 = core::ptr::null_mut();
+    assert_eq!(unsafe { pthread::join(t, Some(&mut ret)) }, 0);
+    assert_eq!(ret as usize, steelc_thread::cancel::CANCELED);
+}

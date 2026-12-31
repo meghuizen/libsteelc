@@ -3,10 +3,12 @@
 //! envelopes (sizes asserted in steelc-thread).
 
 use core::sync::atomic::AtomicU32;
+use steelc_thread::barrier::Barrier;
 use steelc_thread::cond::Cond;
 use steelc_thread::mutex::Mutex;
 use steelc_thread::pthread::{self, Attr, CStart};
-use steelc_thread::{once, tsd, EINVAL};
+use steelc_thread::rwlock::RwLock;
+use steelc_thread::{cancel, once, spin, tsd, EINVAL};
 
 /// # Safety
 /// C contract of pthread_create.
@@ -119,16 +121,66 @@ pub unsafe extern "C" fn steelc_pthread_attr_setdetachstate(attr: *mut Attr, sta
 }
 
 /// # Safety
-/// C contract of pthread_mutex_init (attr ignored: NORMAL; TODO phase C
-/// remainder: mutexattr types).
+/// C contract of pthread_mutex_init; the mutexattr (an int holding the
+/// settype value) selects NORMAL/RECURSIVE/ERRORCHECK.
 #[no_mangle]
-pub unsafe extern "C" fn steelc_pthread_mutex_init(m: *mut Mutex, _attr: *const u8) -> i32 {
+pub unsafe extern "C" fn steelc_pthread_mutex_init(m: *mut Mutex, attr: *const u32) -> i32 {
     if m.is_null() {
         return EINVAL;
     }
+    // SAFETY: caller provides pthread_mutex_t storage and a valid attr.
+    let typ = unsafe { attr.as_ref().map_or(0, |a| *a) };
+    if typ > 2 {
+        return EINVAL;
+    }
     // SAFETY: caller provides pthread_mutex_t storage.
-    unsafe { (*m).init(0) };
+    unsafe { (*m).init(typ) };
     0
+}
+
+/// # Safety
+/// C contract of pthread_mutexattr_init (attr is an int).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_mutexattr_init(attr: *mut u32) -> i32 {
+    if attr.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: caller provides pthread_mutexattr_t storage.
+    unsafe { attr.write(0) };
+    0
+}
+
+/// # Safety
+/// C contract of pthread_mutexattr_destroy.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_mutexattr_destroy(_attr: *mut u32) -> i32 {
+    0
+}
+
+/// # Safety
+/// C contract of pthread_mutexattr_settype (NORMAL/RECURSIVE/ERRORCHECK).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_mutexattr_settype(attr: *mut u32, typ: i32) -> i32 {
+    if attr.is_null() || !(0..=2).contains(&typ) {
+        return EINVAL;
+    }
+    // SAFETY: initialized attr per contract.
+    unsafe { attr.write(typ as u32) };
+    0
+}
+
+/// # Safety
+/// C contract of pthread_mutex_timedlock (absolute CLOCK_REALTIME
+/// timespec).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_mutex_timedlock(m: *mut Mutex, ts: *const i64) -> i32 {
+    if ts.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: a timespec is two words; caller contract.
+    let abs_ns = unsafe { *ts * 1_000_000_000 + *ts.add(1) };
+    // SAFETY: initialized mutex per contract.
+    unsafe { (*m).timedlock(abs_ns) }
 }
 
 /// # Safety
@@ -164,15 +216,71 @@ pub unsafe extern "C" fn steelc_pthread_mutex_destroy(m: *mut Mutex) -> i32 {
 }
 
 /// # Safety
-/// C contract of pthread_cond_init (attr ignored; TODO: clocks).
+/// C contract of pthread_cond_init; the condattr (an int holding the
+/// setclock value: 0 realtime, 1 monotonic) selects the timedwait clock.
 #[no_mangle]
-pub unsafe extern "C" fn steelc_pthread_cond_init(c: *mut Cond, _attr: *const u8) -> i32 {
+pub unsafe extern "C" fn steelc_pthread_cond_init(c: *mut Cond, attr: *const u32) -> i32 {
     if c.is_null() {
         return EINVAL;
     }
+    // SAFETY: caller provides pthread_cond_t storage and a valid attr.
+    let clock = unsafe { attr.as_ref().map_or(0, |a| *a) };
+    if clock > 1 {
+        return EINVAL;
+    }
     // SAFETY: caller provides pthread_cond_t storage.
-    unsafe { (*c).init() };
+    unsafe { (*c).init(clock) };
     0
+}
+
+/// # Safety
+/// C contract of pthread_condattr_init (attr is an int).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_condattr_init(attr: *mut u32) -> i32 {
+    if attr.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: caller provides pthread_condattr_t storage.
+    unsafe { attr.write(0) };
+    0
+}
+
+/// # Safety
+/// C contract of pthread_condattr_destroy.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_condattr_destroy(_attr: *mut u32) -> i32 {
+    0
+}
+
+/// # Safety
+/// C contract of pthread_condattr_setclock (CLOCK_REALTIME 0 or
+/// CLOCK_MONOTONIC 1).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_condattr_setclock(attr: *mut u32, clock: i32) -> i32 {
+    if attr.is_null() || !(0..=1).contains(&clock) {
+        return EINVAL;
+    }
+    // SAFETY: initialized attr per contract.
+    unsafe { attr.write(clock as u32) };
+    0
+}
+
+/// # Safety
+/// C contract of pthread_cond_timedwait (absolute timespec on the cond's
+/// clock).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_cond_timedwait(
+    c: *mut Cond,
+    m: *mut Mutex,
+    ts: *const i64,
+) -> i32 {
+    if ts.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: a timespec is two words; caller contract.
+    let abs_ns = unsafe { *ts * 1_000_000_000 + *ts.add(1) };
+    // SAFETY: initialized cond + locked mutex per contract.
+    unsafe { (*c).timedwait(&*m, abs_ns) }
 }
 
 /// # Safety
@@ -274,4 +382,163 @@ pub unsafe extern "C" fn steelc_pthread_atfork(
     } else {
         steelc_thread::ENOMEM
     }
+}
+
+/// # Safety
+/// C contract of pthread_rwlock_init (attr unused: no process-shared).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_rwlock_init(rw: *mut RwLock, _attr: *const u8) -> i32 {
+    if rw.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: caller provides pthread_rwlock_t storage.
+    unsafe { (*rw).init() };
+    0
+}
+
+/// # Safety
+/// C contract of pthread_rwlock_rdlock.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_rwlock_rdlock(rw: *mut RwLock) -> i32 {
+    // SAFETY: initialized rwlock per contract.
+    unsafe { (*rw).rdlock() }
+}
+
+/// # Safety
+/// C contract of pthread_rwlock_tryrdlock.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_rwlock_tryrdlock(rw: *mut RwLock) -> i32 {
+    // SAFETY: initialized rwlock per contract.
+    unsafe { (*rw).tryrdlock() }
+}
+
+/// # Safety
+/// C contract of pthread_rwlock_wrlock.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_rwlock_wrlock(rw: *mut RwLock) -> i32 {
+    // SAFETY: initialized rwlock per contract.
+    unsafe { (*rw).wrlock() }
+}
+
+/// # Safety
+/// C contract of pthread_rwlock_trywrlock.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_rwlock_trywrlock(rw: *mut RwLock) -> i32 {
+    // SAFETY: initialized rwlock per contract.
+    unsafe { (*rw).trywrlock() }
+}
+
+/// # Safety
+/// C contract of pthread_rwlock_unlock.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_rwlock_unlock(rw: *mut RwLock) -> i32 {
+    // SAFETY: initialized rwlock per contract.
+    unsafe { (*rw).unlock() }
+}
+
+/// # Safety
+/// C contract of pthread_rwlock_destroy.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_rwlock_destroy(rw: *mut RwLock) -> i32 {
+    // SAFETY: initialized rwlock per contract.
+    unsafe { (*rw).destroy() }
+}
+
+/// # Safety
+/// C contract of pthread_barrier_init (attr unused: no process-shared).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_barrier_init(
+    b: *mut Barrier,
+    _attr: *const u8,
+    count: u32,
+) -> i32 {
+    if b.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: caller provides pthread_barrier_t storage.
+    unsafe { (*b).init(count) }
+}
+
+/// # Safety
+/// C contract of pthread_barrier_wait.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_barrier_wait(b: *mut Barrier) -> i32 {
+    // SAFETY: initialized barrier per contract.
+    unsafe { (*b).wait() }
+}
+
+/// # Safety
+/// C contract of pthread_barrier_destroy.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_barrier_destroy(b: *mut Barrier) -> i32 {
+    // SAFETY: initialized barrier per contract.
+    unsafe { (*b).destroy() }
+}
+
+/// # Safety
+/// C contract of pthread_spin_init (pshared unused).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_spin_init(s: *mut AtomicU32, _pshared: i32) -> i32 {
+    if s.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: caller provides pthread_spinlock_t storage (an int).
+    unsafe { s.write(AtomicU32::new(0)) };
+    0
+}
+
+/// # Safety
+/// C contract of pthread_spin_lock.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_spin_lock(s: *mut AtomicU32) -> i32 {
+    // SAFETY: initialized spinlock per contract.
+    spin::lock(unsafe { &*s })
+}
+
+/// # Safety
+/// C contract of pthread_spin_trylock.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_spin_trylock(s: *mut AtomicU32) -> i32 {
+    // SAFETY: initialized spinlock per contract.
+    spin::trylock(unsafe { &*s })
+}
+
+/// # Safety
+/// C contract of pthread_spin_unlock.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_spin_unlock(s: *mut AtomicU32) -> i32 {
+    // SAFETY: initialized spinlock per contract.
+    spin::unlock(unsafe { &*s })
+}
+
+/// # Safety
+/// C contract of pthread_spin_destroy.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_spin_destroy(_s: *mut AtomicU32) -> i32 {
+    0
+}
+
+/// # Safety
+/// C contract of pthread_cancel (cooperative subset; see steelc-thread
+/// cancel docs).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_cancel(t: usize) -> i32 {
+    // SAFETY: caller contract (live pthread_t).
+    unsafe { cancel::cancel(t) }
+}
+
+/// # Safety
+/// C contract of pthread_setcancelstate (rt TCB required).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_setcancelstate(state: i32, old: *mut i32) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { cancel::setcancelstate(state, old.as_mut()) }
+}
+
+/// # Safety
+/// C contract of pthread_testcancel (rt-spawned thread required).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_testcancel() {
+    // SAFETY: caller contract.
+    unsafe { cancel::testcancel() }
 }

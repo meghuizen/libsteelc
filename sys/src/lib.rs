@@ -53,6 +53,15 @@ pub mod futex {
     pub const WAIT_PRIVATE: usize = 128;
     /// FUTEX_WAKE | FUTEX_PRIVATE_FLAG
     pub const WAKE_PRIVATE: usize = 1 | 128;
+    /// FUTEX_CMP_REQUEUE (4) | FUTEX_PRIVATE_FLAG
+    pub const CMP_REQUEUE_PRIVATE: usize = 4 | 128;
+    /// FUTEX_WAIT_BITSET (9) | FUTEX_PRIVATE_FLAG
+    pub const WAIT_BITSET_PRIVATE: usize = 9 | 128;
+    /// FUTEX_CLOCK_REALTIME: the bitset-wait timeout is absolute realtime
+    /// (without it, absolute CLOCK_MONOTONIC).
+    pub const CLOCK_REALTIME: usize = 256;
+    /// Match-any bitset for FUTEX_WAIT_BITSET.
+    pub const BITSET_ANY: usize = 0xffff_ffff;
 }
 
 /// futex(2) FUTEX_WAIT (shared): for words the KERNEL wakes — the
@@ -91,7 +100,8 @@ pub fn futex_wait(addr: &core::sync::atomic::AtomicU32, expected: u32) -> isize 
 }
 
 /// futex(2) FUTEX_WAKE_PRIVATE: wake up to `n` waiters. Returns woken count
-/// or -errno.
+/// or -errno. `n` is clamped to i32::MAX: the kernel takes a signed count
+/// and rejects negatives with EINVAL (waking nobody).
 pub fn futex_wake(addr: &core::sync::atomic::AtomicU32, n: u32) -> isize {
     // SAFETY: addr is a live, aligned u32.
     unsafe {
@@ -99,7 +109,7 @@ pub fn futex_wake(addr: &core::sync::atomic::AtomicU32, n: u32) -> isize {
             arch::nr::FUTEX,
             addr as *const _ as usize,
             futex::WAKE_PRIVATE,
-            n as usize,
+            n.min(i32::MAX as u32) as usize,
             0,
             0,
             0,
@@ -330,6 +340,80 @@ pub unsafe fn rseq_register(area: *mut u8, len: u32) -> isize {
             RSEQ_SIG,
             0,
             0,
+        )
+    }
+}
+
+/// CLOCK_REALTIME id.
+pub const CLOCK_REALTIME: usize = 0;
+/// CLOCK_MONOTONIC id.
+pub const CLOCK_MONOTONIC: usize = 1;
+
+/// clock_gettime(2); returns nanoseconds since the clock's epoch, or a
+/// negative errno.
+pub fn clock_gettime_ns(clock: usize) -> i64 {
+    let mut ts = [0usize; 2];
+    // SAFETY: the kernel writes one timespec.
+    let r = unsafe { arch::syscall3(arch::nr::CLOCK_GETTIME, clock, ts.as_mut_ptr() as usize, 0) };
+    if r < 0 {
+        return r as i64;
+    }
+    ts[0] as i64 * 1_000_000_000 + ts[1] as i64
+}
+
+/// futex(2) FUTEX_WAIT_BITSET_PRIVATE with an ABSOLUTE timeout in
+/// nanoseconds on CLOCK_REALTIME (realtime = true) or CLOCK_MONOTONIC.
+/// Returns 0 or -errno (-ETIMEDOUT, -EAGAIN when the value changed).
+pub fn futex_wait_abstime(
+    addr: &core::sync::atomic::AtomicU32,
+    expected: u32,
+    abs_ns: i64,
+    realtime: bool,
+) -> isize {
+    let ts = [
+        (abs_ns / 1_000_000_000) as usize,
+        (abs_ns % 1_000_000_000) as usize,
+    ];
+    let mut op = futex::WAIT_BITSET_PRIVATE;
+    if realtime {
+        op |= futex::CLOCK_REALTIME;
+    }
+    // SAFETY: addr is a live, aligned u32; ts lives across the call.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FUTEX,
+            addr as *const _ as usize,
+            op,
+            expected as usize,
+            ts.as_ptr() as usize,
+            0,
+            futex::BITSET_ANY,
+        )
+    }
+}
+
+/// futex(2) FUTEX_CMP_REQUEUE_PRIVATE: wake `wake` waiters of `addr`,
+/// requeue up to `requeue` more onto `addr2`, all only when `*addr` still
+/// equals `expected`. Returns woken+requeued or -errno (-EAGAIN on a
+/// value mismatch).
+pub fn futex_requeue(
+    addr: &core::sync::atomic::AtomicU32,
+    wake: u32,
+    requeue: u32,
+    addr2: &core::sync::atomic::AtomicU32,
+    expected: u32,
+) -> isize {
+    // SAFETY: both words are live, aligned u32s.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FUTEX,
+            addr as *const _ as usize,
+            futex::CMP_REQUEUE_PRIVATE,
+            // Both counts are signed kernel-side; negatives mean EINVAL.
+            wake.min(i32::MAX as u32) as usize,
+            requeue.min(i32::MAX as u32) as usize,
+            addr2 as *const _ as usize,
+            expected as usize,
         )
     }
 }

@@ -41,6 +41,8 @@ pub mod nr {
     pub const WRITE: usize = 1;
     /// arch_prctl(2) (x86_64 only)
     pub const ARCH_PRCTL: usize = 158;
+    /// clock_gettime(2)
+    pub const CLOCK_GETTIME: usize = 228;
     /// futex(2)
     pub const FUTEX: usize = 202;
 }

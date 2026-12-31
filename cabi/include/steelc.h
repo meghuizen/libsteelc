@@ -40,6 +40,11 @@ typedef struct { unsigned long __om[5]; } steelc_pthread_mutex_t;  /* 40 B */
 typedef struct { unsigned long __oc[6]; } steelc_pthread_cond_t;   /* 48 B */
 typedef int steelc_pthread_once_t;
 typedef unsigned steelc_pthread_key_t;
+typedef unsigned steelc_pthread_mutexattr_t; /* settype value */
+typedef unsigned steelc_pthread_condattr_t;  /* setclock value */
+typedef struct { unsigned long __or[7]; } steelc_pthread_rwlock_t;   /* 56 B */
+typedef struct { unsigned long __ob[4]; } steelc_pthread_barrier_t;  /* 32 B */
+typedef int steelc_pthread_spinlock_t;
 
 int steelc_pthread_create(steelc_pthread_t *t, const steelc_pthread_attr_t *attr,
                           void *(*f)(void *), void *arg);
@@ -53,12 +58,12 @@ int steelc_pthread_attr_destroy(steelc_pthread_attr_t *attr);
 int steelc_pthread_attr_setstacksize(steelc_pthread_attr_t *attr, size_t size);
 int steelc_pthread_attr_setguardsize(steelc_pthread_attr_t *attr, size_t size);
 int steelc_pthread_attr_setdetachstate(steelc_pthread_attr_t *attr, int state);
-int steelc_pthread_mutex_init(steelc_pthread_mutex_t *m, const void *attr);
+int steelc_pthread_mutex_init(steelc_pthread_mutex_t *m, const steelc_pthread_mutexattr_t *attr);
 int steelc_pthread_mutex_lock(steelc_pthread_mutex_t *m);
 int steelc_pthread_mutex_trylock(steelc_pthread_mutex_t *m);
 int steelc_pthread_mutex_unlock(steelc_pthread_mutex_t *m);
 int steelc_pthread_mutex_destroy(steelc_pthread_mutex_t *m);
-int steelc_pthread_cond_init(steelc_pthread_cond_t *c, const void *attr);
+int steelc_pthread_cond_init(steelc_pthread_cond_t *c, const steelc_pthread_condattr_t *attr);
 int steelc_pthread_cond_wait(steelc_pthread_cond_t *c, steelc_pthread_mutex_t *m);
 int steelc_pthread_cond_signal(steelc_pthread_cond_t *c);
 int steelc_pthread_cond_broadcast(steelc_pthread_cond_t *c);
@@ -69,6 +74,43 @@ int steelc_pthread_key_delete(steelc_pthread_key_t key);
 void *steelc_pthread_getspecific(steelc_pthread_key_t key);
 int steelc_pthread_setspecific(steelc_pthread_key_t key, const void *value);
 int steelc_pthread_atfork(void (*prepare)(void), void (*parent)(void), void (*child)(void));
+
+
+#define STEELC_PTHREAD_MUTEX_NORMAL 0
+#define STEELC_PTHREAD_MUTEX_RECURSIVE 1
+#define STEELC_PTHREAD_MUTEX_ERRORCHECK 2
+#define STEELC_PTHREAD_BARRIER_SERIAL_THREAD (-1)
+#define STEELC_PTHREAD_CANCELED ((void *)-1)
+
+struct steelc_timespec { long tv_sec; long tv_nsec; };
+
+int steelc_pthread_mutexattr_init(steelc_pthread_mutexattr_t *attr);
+int steelc_pthread_mutexattr_destroy(steelc_pthread_mutexattr_t *attr);
+int steelc_pthread_mutexattr_settype(steelc_pthread_mutexattr_t *attr, int type);
+int steelc_pthread_mutex_timedlock(steelc_pthread_mutex_t *m, const struct steelc_timespec *abs);
+int steelc_pthread_condattr_init(steelc_pthread_condattr_t *attr);
+int steelc_pthread_condattr_destroy(steelc_pthread_condattr_t *attr);
+int steelc_pthread_condattr_setclock(steelc_pthread_condattr_t *attr, int clock);
+int steelc_pthread_cond_timedwait(steelc_pthread_cond_t *c, steelc_pthread_mutex_t *m,
+                                  const struct steelc_timespec *abs);
+int steelc_pthread_rwlock_init(steelc_pthread_rwlock_t *rw, const void *attr);
+int steelc_pthread_rwlock_rdlock(steelc_pthread_rwlock_t *rw);
+int steelc_pthread_rwlock_tryrdlock(steelc_pthread_rwlock_t *rw);
+int steelc_pthread_rwlock_wrlock(steelc_pthread_rwlock_t *rw);
+int steelc_pthread_rwlock_trywrlock(steelc_pthread_rwlock_t *rw);
+int steelc_pthread_rwlock_unlock(steelc_pthread_rwlock_t *rw);
+int steelc_pthread_rwlock_destroy(steelc_pthread_rwlock_t *rw);
+int steelc_pthread_barrier_init(steelc_pthread_barrier_t *b, const void *attr, unsigned count);
+int steelc_pthread_barrier_wait(steelc_pthread_barrier_t *b);
+int steelc_pthread_barrier_destroy(steelc_pthread_barrier_t *b);
+int steelc_pthread_spin_init(steelc_pthread_spinlock_t *s, int pshared);
+int steelc_pthread_spin_lock(steelc_pthread_spinlock_t *s);
+int steelc_pthread_spin_trylock(steelc_pthread_spinlock_t *s);
+int steelc_pthread_spin_unlock(steelc_pthread_spinlock_t *s);
+int steelc_pthread_spin_destroy(steelc_pthread_spinlock_t *s);
+int steelc_pthread_cancel(steelc_pthread_t t);
+int steelc_pthread_setcancelstate(int state, int *old);
+void steelc_pthread_testcancel(void);
 
 /* string family (steelc-simdstr) */
 void *steelc_memcpy(void *dst, const void *src, size_t n);

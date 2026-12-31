@@ -38,6 +38,8 @@ pub mod nr {
     pub const EXIT_GROUP: usize = 94;
     /// write(2)
     pub const WRITE: usize = 64;
+    /// clock_gettime(2)
+    pub const CLOCK_GETTIME: usize = 113;
     /// futex(2)
     pub const FUTEX: usize = 98;
 }
