@@ -186,7 +186,13 @@ fn bench_libc() -> i32 {
     let out = "target/libcbench";
     std::fs::create_dir_all(out).expect("mkdir");
     let src = "tests/bench/libcbench.c";
-    let common = ["-std=c99", "-D_POSIX_C_SOURCE=200809L", "-O2", "-fno-builtin", "-w"];
+    let common = [
+        "-std=c99",
+        "-D_POSIX_C_SOURCE=200809L",
+        "-O2",
+        "-fno-builtin",
+        "-w",
+    ];
 
     // (name, built binary path) for every libc that built successfully.
     let mut bins: Vec<(String, String)> = Vec::new();
