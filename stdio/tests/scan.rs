@@ -143,7 +143,10 @@ fn floats_exact_and_hex() {
     // Hex float through scanf.
     assert_eq!(run("%lf", "0x1.8p+1", p.clone()), Some(1));
     assert_eq!(d, 3.0);
-    // Dangling exponent: digits consumed, 'e' pushed back.
+    // Dangling exponent: "2.5e" is read as the longest float-shaped
+    // prefix but is not a valid float, and scanf has one byte of
+    // pushback — matching failure, nothing assigned (C11 7.21.6.2p9;
+    // glibc and musl both return 0 here, libc-test sscanf checks "10e").
     let mut e = 0f64;
     let mut c = 0u8;
     assert_eq!(
@@ -152,9 +155,9 @@ fn floats_exact_and_hex() {
             "2.5ex",
             vec![&mut e as *mut f64 as *mut u8, &mut c]
         ),
-        Some(2)
+        Some(0)
     );
-    assert_eq!((e, c), (2.5, b'e'));
+    assert_eq!((e, c), (0.0, 0));
 }
 
 #[test]

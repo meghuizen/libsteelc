@@ -320,6 +320,22 @@ pub fn set_tid_address(addr: usize) -> isize {
     unsafe { arch::syscall3(arch::nr::SET_TID_ADDRESS, addr, 0, 0) }
 }
 
+/// tgkill(2) SIGABRT to the calling thread (abort's raise). If a
+/// handler catches and returns, the caller must still not continue.
+pub fn raise_sigabrt() {
+    let pid = getpid() as usize;
+    // SAFETY: no pointers.
+    let tid = unsafe { arch::syscall3(arch::nr::GETTID, 0, 0, 0) } as usize;
+    // SAFETY: no pointers; signal 6 = SIGABRT.
+    unsafe { arch::syscall3(arch::nr::TGKILL, pid, tid, 6) };
+}
+
+/// getpid(2).
+pub fn getpid() -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::GETPID, 0, 0, 0) }
+}
+
 /// exit_group(2): terminate every thread in the process.
 pub fn exit_group(code: i32) -> ! {
     // SAFETY: exit_group takes no pointers.

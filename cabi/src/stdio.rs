@@ -618,6 +618,29 @@ pub unsafe extern "C" fn steelc_fopen(path: *const u8, mode: *const u8) -> *mut 
     File::open(fd, steelc_stdio::FULL)
 }
 
+/// tmpfile(3): an anonymous read/write file via O_TMPFILE on /tmp,
+/// falling back to the current directory. Unlinked by construction.
+#[no_mangle]
+pub extern "C" fn steelc_tmpfile() -> *mut File {
+    ensure();
+    const RDWR: usize = 2;
+    const O_TMPFILE: usize = 0o20000000 | 0o200000; // __O_TMPFILE | O_DIRECTORY
+    const CLOEXEC: usize = 0o2000000;
+    let mut fd = -1;
+    for dir in [c"/tmp".as_ptr(), c".".as_ptr()] {
+        // SAFETY: NUL-terminated literals.
+        fd = unsafe { sys::open_at(dir.cast(), RDWR | O_TMPFILE | CLOEXEC, 0o600) };
+        if fd >= 0 {
+            break;
+        }
+    }
+    if fd < 0 {
+        steelc_rt::errno::set(-fd);
+        return core::ptr::null_mut();
+    }
+    File::open(fd, steelc_stdio::FULL)
+}
+
 /// # Safety
 /// C contract of ungetc.
 #[no_mangle]

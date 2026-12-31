@@ -3,6 +3,10 @@
 //! Dispatch: runtime (hwcaps -> table before the RELRO seal) or compile-time
 //! (`--tune`, devirtualized) -- see docs/inner-loop.md and the design doc.
 #![no_std]
+// Never let LLVM lower a loop in these kernels back into a mem* libcall:
+// here we ARE the libcall, and the lowering becomes infinite recursion
+// (observed: memset's byte tail became a jmp to memset).
+#![no_builtins]
 
 pub mod kernels;
 pub mod lanes;

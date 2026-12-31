@@ -19,3 +19,13 @@ pub mod err {
 pub unsafe extern "C" fn steelc_errno_location() -> *mut i32 {
     steelc_rt::errno::location()
 }
+
+/// Fold a raw syscall return into errno: negative means -errno — store
+/// it and return -1; otherwise pass the value through.
+pub fn set_errno_neg(r: isize) -> isize {
+    if r < 0 {
+        steelc_rt::errno::set((-r) as i32);
+        return -1;
+    }
+    r
+}

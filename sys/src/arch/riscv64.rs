@@ -22,6 +22,8 @@ pub mod nr {
     pub const CLOSE: usize = 57;
     /// wait4(2)
     pub const WAIT4: usize = 260;
+    /// getpid(2)
+    pub const GETPID: usize = 172;
     /// set_tid_address(2)
     pub const SET_TID_ADDRESS: usize = 96;
     /// clone(2)
@@ -30,6 +32,8 @@ pub mod nr {
     pub const EXIT: usize = 93;
     /// gettid(2)
     pub const GETTID: usize = 178;
+    /// tgkill(2)
+    pub const TGKILL: usize = 131;
     /// nanosleep(2)
     pub const NANOSLEEP: usize = 101;
     /// prlimit64(2)

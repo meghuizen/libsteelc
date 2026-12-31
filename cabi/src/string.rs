@@ -49,3 +49,25 @@ pub unsafe extern "C" fn steelc_memchr(s: *const c_void, c: i32, n: usize) -> *m
         None => core::ptr::null_mut(),
     }
 }
+
+/// # Safety
+/// C contract of strcmp (both NUL-terminated).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_strcmp(a: *const u8, b: *const u8) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { kernels::strcmp::strcmp::<Swar>(a, b) }
+}
+
+/// # Safety
+/// C contract of strcpy (dst large enough, no overlap).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_strcpy(dst: *mut u8, src: *const u8) -> *mut u8 {
+    // SAFETY: caller contract.
+    unsafe { kernels::strcmp::strcpy::<Swar>(dst, src) }
+}
+
+/// strerror(3): musl's message table (static storage, never freed).
+#[no_mangle]
+pub extern "C" fn steelc_strerror(e: i32) -> *const u8 {
+    steelc_stdio::errstr::strerror(e).as_ptr()
+}

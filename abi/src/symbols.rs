@@ -24,7 +24,9 @@ pub const MALLOC_FAMILY: &[&str] = &[
 ];
 
 /// mem*/str* kernels exported so far.
-pub const STRING_FAMILY: &[&str] = &["memcpy", "memset", "memcmp", "strlen", "memchr"];
+pub const STRING_FAMILY: &[&str] = &[
+    "memcpy", "memset", "memcmp", "strlen", "memchr", "strcmp", "strcpy", "strerror",
+];
 
 /// stdio family.
 pub const STDIO_FAMILY: &[&str] = &[
@@ -77,6 +79,11 @@ pub const STDIO_FAMILY: &[&str] = &[
 pub const STDLIB_FAMILY: &[&str] = &[
     "strtod", "strtof", "strtol", "strtoll", "strtoul", "strtoull", "atoi", "atol", "atoll",
     "atof", "exit", "atexit", "fork",
+];
+
+/// unistd / process.
+pub const UNISTD_FAMILY: &[&str] = &[
+    "write", "read", "close", "lseek", "getpid", "_exit", "abort",
 ];
 
 /// POSIX regex.

@@ -4,6 +4,7 @@ pub mod memchr;
 pub mod memcmp;
 pub mod memcpy;
 pub mod memset;
+pub mod strcmp;
 pub mod strlen;
 
 #[cfg(test)]

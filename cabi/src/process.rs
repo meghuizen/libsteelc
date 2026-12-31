@@ -33,3 +33,10 @@ pub unsafe extern "C" fn steelc_fork() -> i64 {
         pid as i64
     }
 }
+
+/// abort(3): raise SIGABRT; if a handler returns, trap. Never returns.
+#[no_mangle]
+pub extern "C" fn steelc_abort() -> ! {
+    steelc_sys::raise_sigabrt();
+    steelc_sys::trap()
+}

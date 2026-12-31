@@ -1,11 +1,15 @@
 # musl libc-test (gate: 100% pass)
 
-Upstream as a submodule (MIT):
+Upstream (MIT) is fetched out-of-band, like headers/musl:
 
-    git submodule add git://repo.or.cz/libc-test tests/libc-test/upstream
+    scripts/fetch-libc-test.sh     # clones into tests/libc-test/upstream (gitignored)
 
-`run.sh` builds libc-test against the libsteelc sysroot (from `cargo xtask dist`;
-today dist produces the interim steelc_-prefixed staticlib + header and runs the
-C ABI smoke test in tests/smoke/steelc_smoke.c — the full sysroot is phase 1)
-and runs it; on non-host arches under qemu-user. Waivers: only the ones musl
-itself documents, recorded in waivers.txt with a reason per line.
+`cargo xtask libc-test` builds the subset in xtask's LIBC_TEST_SUBSET against
+the take-charge artifacts from `cargo xtask dist` (dist/<triple>/lib/libc.a +
+the musl sysroot headers in dist/<triple>/include) with `-nostdinc -nostdlib
+-static`, runs each binary, and fails on any non-zero exit. The subset only
+grows (ratchet); 100% of the suite, on all arches under qemu-user, is the
+phase 1 gate. `cargo xtask ci --full` runs the stage when upstream is present.
+
+Waivers: only the ones musl itself documents, recorded in waivers.txt with a
+reason per line.

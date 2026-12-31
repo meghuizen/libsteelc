@@ -70,6 +70,17 @@ alias! {
     malloc_usable_size => steelc_malloc_usable_size;
     memalign => steelc_memalign;
     memchr => steelc_memchr;
+    write => steelc_write;
+    read => steelc_read;
+    close => steelc_close;
+    lseek => steelc_lseek;
+    getpid => steelc_getpid;
+    _exit => steelc__exit;
+    strcmp => steelc_strcmp;
+    strcpy => steelc_strcpy;
+    strerror => steelc_strerror;
+    abort => steelc_abort;
+    tmpfile => steelc_tmpfile;
     posix_memalign => steelc_posix_memalign;
     printf => steelc_printf;
     pthread_atfork => steelc_pthread_atfork;

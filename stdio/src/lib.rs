@@ -30,6 +30,7 @@
 #![no_std]
 
 mod big;
+pub mod errstr;
 pub mod file;
 pub mod fmt;
 pub mod lock;

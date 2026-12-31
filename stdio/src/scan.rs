@@ -38,6 +38,11 @@ struct Cursor<'a> {
     /// Bytes consumed (for %n).
     consumed: usize,
     eof: bool,
+    /// A conversion failed on CONTENT (matching failure). C then returns
+    /// the assigned count, not EOF, even when the stream also ran dry
+    /// (C11 7.21.6.2p16: EOF is for input failure before the first
+    /// completed conversion).
+    failed_match: bool,
 }
 
 impl Cursor<'_> {
@@ -76,6 +81,7 @@ pub fn scan(fmt: &[u8], src: &mut dyn Source, args: &mut dyn ScanArgs) -> Option
         src,
         consumed: 0,
         eof: false,
+        failed_match: false,
     };
     let mut assigned = 0i32;
     let mut matched_any = false;
@@ -309,7 +315,7 @@ pub fn scan(fmt: &[u8], src: &mut dyn Source, args: &mut dyn ScanArgs) -> Option
 }
 
 fn done(assigned: i32, matched_any: bool, cur: &Cursor) -> Option<i32> {
-    if assigned == 0 && !matched_any && cur.eof {
+    if assigned == 0 && !matched_any && cur.eof && !cur.failed_match {
         None // C: EOF
     } else {
         Some(assigned)
@@ -453,13 +459,20 @@ fn read_float(cur: &mut Cursor, width: usize) -> Option<f64> {
     if r.len == 0 {
         // Nothing valid (e.g. a lone sign). One-byte pushback is all a
         // stream gives us; C leaves the stream here too.
+        cur.failed_match = true;
         cur.unget(buf[n - 1]);
         return None;
     }
-    // Give back the bytes strtod did not consume (bounded lookahead:
-    // at most a few, e.g. a dangling 'e' or '+').
-    for k in (r.len..n).rev() {
-        cur.unget(buf[k]);
+    if r.len != n {
+        // The stream gave us a longer would-be token (e.g. "10e" or
+        // "0x.") than strtod accepts. C scanf has one byte of pushback,
+        // so this is a matching failure, not a shorter match: musl and
+        // glibc fail here too (C11 7.21.6.2p9: the input item is read
+        // as the longest prefix-shaped sequence; if it isn't a valid
+        // float, the directive fails).
+        cur.failed_match = true;
+        cur.unget(buf[n - 1]);
+        return None;
     }
     Some(r.value)
 }

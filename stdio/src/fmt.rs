@@ -168,7 +168,7 @@ pub fn format(fmt: &[u8], args: &mut dyn Args, sink: &mut dyn Sink) -> Option<us
                 let v = zero_extend(args.int(), len) as u128;
                 let (base, upper, pfx): (u32, bool, &[u8]) = match conv {
                     b'u' => (10, false, b""),
-                    b'o' => (8, false, if flags & F_HASH != 0 { b"0" } else { b"" }),
+                    b'o' => (8, false, b"" as &[u8]),
                     b'x' => (
                         16,
                         false,
@@ -351,8 +351,12 @@ fn emit_int(
     } else {
         b""
     };
-    // '#o' means at least one leading zero.
-    let zeros_prec = prec.unwrap_or(0).saturating_sub(body.len());
+    let mut zeros_prec = prec.unwrap_or(0).saturating_sub(body.len());
+    // '#o': the first emitted digit must be 0 — raise the precision by
+    // one only when it isn't already (C11 7.21.6.1p6; "0" stays "0").
+    if base == 8 && flags & F_HASH != 0 && zeros_prec == 0 && body.first() != Some(&b'0') {
+        zeros_prec = 1;
+    }
     let core_len = sign.len() + prefix.len() + zeros_prec + body.len();
     let pad = width.saturating_sub(core_len);
     let zero_pad = flags & F_ZERO != 0 && flags & F_MINUS == 0 && prec.is_none();

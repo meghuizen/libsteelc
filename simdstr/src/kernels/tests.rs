@@ -128,3 +128,43 @@ fn memchr_matches_reference() {
     let r = unsafe { memchr::memchr::<Swar>(buf.as_ptr().add(PAD), 9, 10) };
     assert_eq!(r, None);
 }
+
+#[test]
+fn strcmp_strcpy() {
+    use super::strcmp::{strcmp, strcpy};
+    // (a, b) pairs as NUL-terminated byte arrays in oversized buffers.
+    let cases: &[(&[u8], &[u8])] = &[
+        (b"", b""),
+        (b"a", b"a"),
+        (b"a", b"b"),
+        (b"abc", b"abd"),
+        (b"abc", b"abcd"),
+        (b"abcd", b"abc"),
+        (b"the quick brown fox jumps", b"the quick brown fox jumpt"),
+        (
+            b"same long string same long string!",
+            b"same long string same long string!",
+        ),
+        (b"\x7f", b"\x01"),
+    ];
+    for (a, b) in cases {
+        let mut ba = [0u8; 64];
+        let mut bb = [0u8; 64];
+        ba[..a.len()].copy_from_slice(a);
+        bb[..b.len()].copy_from_slice(b);
+        // SAFETY: NUL-terminated (trailing zeros).
+        let r = unsafe { strcmp::<crate::lanes::swar::Swar>(ba.as_ptr(), bb.as_ptr()) };
+        assert_eq!(r.signum(), a.cmp(b) as i32, "{a:?} vs {b:?}");
+        // misaligned variant: one side shifted by a byte
+        let mut off = [0u8; 66];
+        off[1..=a.len()].copy_from_slice(a);
+        // SAFETY: NUL-terminated (trailing zeros).
+        let r2 = unsafe { strcmp::<crate::lanes::swar::Swar>(off[1..].as_ptr(), bb.as_ptr()) };
+        assert_eq!(r2.signum(), a.cmp(b) as i32, "misaligned {a:?} vs {b:?}");
+    }
+    let src = b"copy me exactly, please\0";
+    let mut dst = [0xaau8; 64];
+    // SAFETY: dst is large enough; no overlap.
+    unsafe { strcpy::<crate::lanes::swar::Swar>(dst.as_mut_ptr(), src.as_ptr()) };
+    assert_eq!(&dst[..24], src);
+}

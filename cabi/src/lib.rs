@@ -2,6 +2,9 @@
 //! component; NO logic here, so the C surface is mechanically auditable
 //! against `abi`.
 #![no_std]
+// The compiler_mem exports delegate to (and inline) the simdstr kernels;
+// without no_builtins a loop idiom in them can lower to a self-call.
+#![no_builtins]
 
 extern crate alloc as rust_alloc;
 // The steelc allocator backs Rust's `alloc` in this staticlib.
@@ -17,6 +20,7 @@ mod stdlib;
 mod string;
 #[cfg(feature = "take-charge")]
 mod take_charge;
+mod unistd;
 
 /// Compiler-contract mem symbols (freestanding only): rustc/LLVM codegen
 /// emits calls to unprefixed memcpy/memset/memmove/memcmp; hosted links
