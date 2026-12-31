@@ -42,10 +42,14 @@ behavior); raising it is an app/link decision, not a libc fork.
 
 ## iconv — CVE-2025-26519
 
-musl's iconv had an OOB write (EUC-KR decoder). We have no iconv yet;
-when it lands, the standing rules apply (bounds-checked safe-Rust
-tables, fuzz target same day) and this CVE's vector (stateful
-multi-byte decoders trusting table contents) goes in its test set.
+musl's iconv had an OOB write (EUC-KR decoder). Our iconv
+(cstd/src/iconv.rs) builds only the Unicode charsets; EUC-KR and every
+other legacy charset fails iconv_open with EINVAL, so the vulnerable
+decoder is structurally absent — the unit test pins that outcome. When
+the legacy tables land (`iconv-legacy` feature, TODO phase 2) the
+standing rules apply (bounds-checked safe-Rust tables, fuzz target
+same day) and this CVE's vector (stateful multi-byte decoders trusting
+table contents) goes in that test set.
 
 ## Size hacks (OpenWrt)
 

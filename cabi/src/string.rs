@@ -442,3 +442,25 @@ pub unsafe extern "C" fn steelc_strlcat(dst: *mut u8, src: *const u8, n: usize) 
     // SAFETY: caller contract.
     unsafe { kernels::strcpy::strlcat::<Swar>(dst, src, n) }
 }
+
+/// # Safety
+/// C contract of strcoll (C locale: byte order = strcmp).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_strcoll(a: *const u8, b: *const u8) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_strcmp(a, b) }
+}
+
+/// # Safety
+/// C contract of strxfrm (C locale: the transform is the identity —
+/// copy when it fits, always return the untruncated length).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_strxfrm(dst: *mut u8, src: *const u8, n: usize) -> usize {
+    // SAFETY: caller contract.
+    let l = unsafe { steelc_strlen(src) };
+    if l < n {
+        // SAFETY: caller contract — dst has room for n bytes.
+        unsafe { core::ptr::copy_nonoverlapping(src, dst, l + 1) };
+    }
+    l
+}

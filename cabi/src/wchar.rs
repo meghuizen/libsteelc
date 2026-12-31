@@ -4,7 +4,6 @@
 //! supported target (musl).
 
 use crate::errno::err;
-use steelc_cstd::locale;
 use steelc_cstd::mb;
 use steelc_simdstr::kernels::wide;
 
@@ -427,7 +426,7 @@ pub unsafe extern "C" fn steelc_mbrtowc(
         return 0;
     }
     // SAFETY: caller contract.
-    let (r, w) = unsafe { mb::mbrtowc(st, s, n, locale::ctype_utf8()) };
+    let (r, w) = unsafe { mb::mbrtowc(st, s, n, crate::locale::cur_utf8()) };
     if r == mb::ILSEQ {
         steelc_rt::errno::set(err::EILSEQ);
     } else if r <= 4 && !wc.is_null() {
@@ -445,7 +444,7 @@ pub unsafe extern "C" fn steelc_wcrtomb(s: *mut u8, wc: u32, _ps: *mut u32) -> u
         return 1; // state is always initial for our encodings
     }
     let mut buf = [0u8; 4];
-    let n = mb::wcrtomb(&mut buf, wc, locale::ctype_utf8());
+    let n = mb::wcrtomb(&mut buf, wc, crate::locale::cur_utf8());
     if n == mb::ILSEQ {
         steelc_rt::errno::set(err::EILSEQ);
         return C_EOF;
@@ -528,7 +527,7 @@ unsafe fn mbs_to_wcs(dst: *mut u32, src: *mut *const u8, n: usize, st: *mut u32)
     // SAFETY: caller contract.
     unsafe {
         let mut s = *src;
-        let utf8 = locale::ctype_utf8();
+        let utf8 = crate::locale::cur_utf8();
         let mut written = 0usize;
         loop {
             if !dst.is_null() && written == n {
@@ -605,7 +604,7 @@ unsafe fn wcs_to_mbs(dst: *mut u8, src: *mut *const u32, n: usize) -> usize {
     // SAFETY: caller contract.
     unsafe {
         let mut s = *src;
-        let utf8 = locale::ctype_utf8();
+        let utf8 = crate::locale::cur_utf8();
         let mut written = 0usize;
         let mut buf = [0u8; 4];
         loop {
@@ -682,7 +681,7 @@ pub unsafe extern "C" fn steelc_mbrtoc16(
         (s, n)
     };
     // SAFETY: caller contract.
-    let (r, c) = unsafe { mb::mbrtoc16(st, s, n, locale::ctype_utf8()) };
+    let (r, c) = unsafe { mb::mbrtoc16(st, s, n, crate::locale::cur_utf8()) };
     if r == mb::ILSEQ {
         steelc_rt::errno::set(err::EILSEQ);
     } else if (r <= 4 || r == mb::CONTINUED) && !pc16.is_null() {
@@ -702,7 +701,7 @@ pub unsafe extern "C" fn steelc_c16rtomb(s: *mut u8, c16: u16, ps: *mut u32) -> 
     }
     let mut buf = [0u8; 4];
     // SAFETY: caller contract.
-    let r = unsafe { mb::c16rtomb(st, &mut buf, c16, locale::ctype_utf8()) };
+    let r = unsafe { mb::c16rtomb(st, &mut buf, c16, crate::locale::cur_utf8()) };
     if r == mb::ILSEQ {
         steelc_rt::errno::set(err::EILSEQ);
         return C_EOF;
@@ -738,32 +737,54 @@ pub unsafe extern "C" fn steelc_c32rtomb(s: *mut u8, c32: u32, ps: *mut u32) -> 
     unsafe { steelc_wcrtomb(s, c32, ps) }
 }
 
-// --- locale.h ---
+// --- collation (C rules: code-point order, transform = identity) ---
 
-/// setlocale(3): musl's model; returns a static name or NULL.
-///
 /// # Safety
-/// `name` NULL (query) or NUL-terminated.
+/// C contract of wcscoll (C locale: wcscmp).
 #[no_mangle]
-pub unsafe extern "C" fn steelc_setlocale(category: i32, name: *const u8) -> *mut u8 {
-    let arg = if name.is_null() {
-        None
+pub unsafe extern "C" fn steelc_wcscoll(a: *const u32, b: *const u32) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { wide::wcscmp(a, b) }
+}
+
+/// # Safety
+/// C contract of wcsxfrm (C locale: copy when it fits; return length).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcsxfrm(dst: *mut u32, src: *const u32, n: usize) -> usize {
+    // SAFETY: caller contract.
+    let l = unsafe { wide::wcslen(src) };
+    if l < n {
+        // SAFETY: caller contract — dst has room for n wide chars.
+        unsafe { core::ptr::copy_nonoverlapping(src, dst, l + 1) };
+    }
+    l
+}
+
+// --- btowc / wctob (musl src/multibyte) ---
+
+/// btowc(3): byte to wide char; WEOF for EOF and non-ASCII in UTF-8 mode.
+#[no_mangle]
+pub extern "C" fn steelc_btowc(c: i32) -> u32 {
+    const WEOF: u32 = u32::MAX;
+    let b = c as u8 as u32;
+    if b < 128 {
+        return b; // EOF's low byte is 0xFF, never taken here (musl)
+    }
+    if !crate::locale::cur_utf8() && c != -1 {
+        mb::codeunit(c as u8)
     } else {
-        // SAFETY: caller contract.
-        let n = unsafe {
-            steelc_simdstr::kernels::strlen::strlen::<steelc_simdstr::lanes::swar::Swar>(name)
-        };
-        // SAFETY: n bytes proven by strlen.
-        Some(unsafe { core::slice::from_raw_parts(name, n) })
-    };
-    match locale::setlocale(category, arg) {
-        Some(s) => s.as_ptr().cast_mut(),
-        None => core::ptr::null_mut(),
+        WEOF
     }
 }
 
-/// __ctype_get_mb_cur_max (MB_CUR_MAX's implementation; musl ABI name).
+/// wctob(3): wide char to single byte; EOF when not representable.
 #[no_mangle]
-pub extern "C" fn steelc___ctype_get_mb_cur_max() -> usize {
-    locale::mb_cur_max()
+pub extern "C" fn steelc_wctob(c: u32) -> i32 {
+    if c < 128 {
+        return c as i32;
+    }
+    if !crate::locale::cur_utf8() && mb::is_codeunit(c) {
+        return c as u8 as i32;
+    }
+    -1
 }

@@ -50,7 +50,7 @@ impl Args for Script {
 
 fn fmt(f: &str, args: Vec<V>) -> Option<String> {
     let mut sink = VecSink(Vec::new());
-    let n = format(f.as_bytes(), &mut Script(args, 0), &mut sink)?;
+    let n = format(f.as_bytes(), &mut Script(args, 0), &mut sink, true)?;
     assert_eq!(n, sink.0.len());
     Some(String::from_utf8(sink.0).unwrap())
 }
@@ -237,6 +237,6 @@ fn random_formats_never_panic() {
                 _ => (x >> 16) as u8,
             };
         }
-        let _ = format(&buf, &mut Fake, &mut Null(0));
+        let _ = format(&buf, &mut Fake, &mut Null(0), true);
     }
 }

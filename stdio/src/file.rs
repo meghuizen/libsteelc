@@ -23,7 +23,7 @@
 
 use crate::lock::RecLock;
 use crate::ring::{write_all, Ring};
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering};
 use steelc_sys as sys;
 
 /// _IOFBF.
@@ -67,6 +67,11 @@ pub struct File {
     ring: AtomicUsize,
     /// Intrusive chain of all open streams (flush-all at exit).
     next: AtomicUsize,
+    /// Stream orientation (fwide): 0 undecided, -1 byte, 1 wide.
+    orient: AtomicI32,
+    /// LC_CTYPE pinned at wide orientation time (musl pins f->locale):
+    /// 1 = UTF-8, 0 = byte-based C. Meaningful only when orient == 1.
+    wide_utf8: AtomicU32,
 }
 
 // SAFETY: every mutation happens under `lock`; flags/ring/next are atomic.
@@ -92,7 +97,64 @@ impl File {
             wpos: 0,
             ring: AtomicUsize::new(0),
             next: AtomicUsize::new(0),
+            orient: AtomicI32::new(0),
+            wide_utf8: AtomicU32::new(1),
         }
+    }
+
+    /// fwide(3): decide/report the stream orientation. A nonzero `mode`
+    /// sets it if still undecided; wide orientation pins the active
+    /// LC_CTYPE (`cur_utf8`) for every later wide operation (musl pins
+    /// f->locale). Returns the (possibly just decided) orientation.
+    pub fn fwide(&mut self, mode: i32, cur_utf8: bool) -> i32 {
+        if mode != 0 && self.orient.load(Ordering::Relaxed) == 0 {
+            if mode > 0 {
+                self.wide_utf8.store(u32::from(cur_utf8), Ordering::Relaxed);
+                self.orient.store(1, Ordering::Relaxed);
+            } else {
+                self.orient.store(-1, Ordering::Relaxed);
+            }
+        }
+        self.orient.load(Ordering::Relaxed)
+    }
+
+    /// Orient the stream wide (no-op if already decided) and return the
+    /// pinned LC_CTYPE bit the wide operations must use.
+    pub fn wide_pin(&mut self, cur_utf8: bool) -> bool {
+        self.fwide(1, cur_utf8);
+        self.wide_utf8.load(Ordering::Relaxed) != 0
+    }
+
+    /// Push several bytes back (ungetwc: a wide char's multibyte form,
+    /// last byte read first). All-or-nothing: false when the pushback
+    /// area cannot take them.
+    pub fn ungetc_bytes(&mut self, bytes: &[u8]) -> bool {
+        let l = bytes.len();
+        if l == 0 {
+            return true;
+        }
+        if self.cap == 0 {
+            return false;
+        }
+        let unget = UNGET.min(self.cap);
+        if self.rpos == self.rend {
+            if l > unget {
+                return false;
+            }
+            let at = unget - l;
+            self.buffer()[at..at + l].copy_from_slice(bytes);
+            self.rpos = at;
+            self.rend = unget;
+        } else {
+            if self.rpos < l {
+                return false;
+            }
+            let at = self.rpos - l;
+            self.buffer()[at..at + l].copy_from_slice(bytes);
+            self.rpos = at;
+        }
+        self.flags.fetch_and(!F_EOF, Ordering::Relaxed);
+        true
     }
 
     /// Heap stream (fdopen). `mode` is _IOFBF/_IOLBF/_IONBF.
@@ -137,7 +199,7 @@ impl File {
         }
     }
 
-    fn set_err(&self) {
+    pub(crate) fn set_err(&self) {
         self.flags.fetch_or(F_ERR, Ordering::Relaxed);
     }
 

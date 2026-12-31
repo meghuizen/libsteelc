@@ -27,24 +27,28 @@ anti-pattern our abi coverage ratchet replaces.
 - Peers: relibc ships ~200 lines (C/POSIX only); musl pins C.UTF-8
   semantics with per-category stub tables; glibc's loadable locales are
   the size/attack-surface outlier nobody copies.
-- Ours (decided): C + C.UTF-8 only, locale_t = pointer to one of two
+- Ours (DELIVERED): C + C.UTF-8 only, locale_t = pointer to one of two
   static immutable tables; newlocale/uselocale/duplocale work over
-  those; *_l variants delegate to the non-l kernels. No dynamic locale
-  loading, documented in SECURITY.md as a deliberate boundary.
+  those (uselocale via a TCB slot, errno's model); *_l variants
+  delegate to the non-l kernels. No dynamic locale loading, documented
+  in SECURITY.md as a deliberate boundary.
 
 ## iconv
 - musl packs legacy charsets into bit-compressed const tables; CVE-2025-
   26519 (OOB in EUC-KR) is already recorded in distro-patch-lessons.
-- Ours: cstd/src/iconv.rs with UTF-8/16/32 + Latin-1 always built;
-  legacy CJK/8-bit tables behind cargo feature `iconv-legacy` (size
-  rule). Table-driven, no indexing without bounds proof, fuzz target
-  same day, the CVE's test vector in the unit tests.
+- Ours (DELIVERED): cstd/src/iconv.rs with UTF-8/16/32/UCS-2 + Latin-1
+  + ASCII + wchar_t always built; legacy CJK/8-bit tables behind cargo
+  feature `iconv-legacy` (size rule, TODO phase 2). Slice-safe,
+  bounds-checked, fuzz target fuzz/iconv_conv.rs, the CVE's fail-closed
+  outcome pinned in the unit tests.
 
 ## Wide stdio (fwide, wprintf family)
 - Peers duplicate the formatter (separate vfwprintf). We won't: sfmt
   already generified its input side (ByteSrc); mirror that on the sink
   side (ByteSink/WideSink) so wprintf reuses the one formatter core,
-  like wcstol reused the strto core.
+  like wcstol reused the strto core. DELIVERED: fmt::Sink::payload +
+  stdio/src/wide.rs sinks; the wscanf family is TODO phase W2 (same
+  move on scan::Source).
 
 ## mqueue + SysV IPC (shm/sem/msg) — DELIVERED
 - Pure syscall delegation everywhere (relibc and musl agree); the only

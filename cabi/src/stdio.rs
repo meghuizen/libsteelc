@@ -19,7 +19,7 @@ pub static steelc_stderr: StdFilePtr = StdFilePtr(steelc_stdio::STDERR.0.get());
 
 /// First-op hook: registers the std streams in the flush-all chain and
 /// the exit flush (idempotent, one atomic swap).
-fn ensure() {
+pub(crate) fn ensure() {
     let _ = steelc_stdio::std_streams();
 }
 
@@ -329,7 +329,7 @@ use core::ffi::VaList;
 use steelc_stdio::fmt::{self as sfmt, Args, Sink};
 use steelc_stdio::scan::{self, ScanArgs, Source};
 
-struct VaArgs<'a, 'b>(&'a mut VaList<'b>);
+pub(crate) struct VaArgs<'a, 'b>(pub(crate) &'a mut VaList<'b>);
 impl Args for VaArgs<'_, '_> {
     fn int(&mut self) -> u64 {
         // SAFETY: the format string promises an integer here (C contract).
@@ -382,7 +382,7 @@ impl Sink for BufSink {
     }
 }
 
-fn to_c_count(n: Option<usize>) -> i32 {
+pub(crate) fn to_c_count(n: Option<usize>) -> i32 {
     match n {
         Some(n) if n <= i32::MAX as usize => n as i32,
         _ => -1,
@@ -402,7 +402,12 @@ pub unsafe extern "C" fn steelc_vfprintf(f: *mut File, fmt: *const u8, mut ap: V
     // SAFETY: caller contract.
     let (fmt, f) = unsafe { (core::slice::from_raw_parts(fmt, cstr_len(fmt)), &mut *f) };
     f.lock.lock();
-    let r = sfmt::format(fmt, &mut VaArgs(&mut ap), &mut FileSink(f));
+    let r = sfmt::format(
+        fmt,
+        &mut VaArgs(&mut ap),
+        &mut FileSink(f),
+        crate::locale::cur_utf8(),
+    );
     f.lock.unlock();
     to_c_count(r)
 }
@@ -464,7 +469,12 @@ pub unsafe extern "C" fn steelc_vsnprintf(
         cap: n.saturating_sub(1),
         at: 0,
     };
-    let r = sfmt::format(fmt, &mut VaArgs(&mut ap), &mut sink);
+    let r = sfmt::format(
+        fmt,
+        &mut VaArgs(&mut ap),
+        &mut sink,
+        crate::locale::cur_utf8(),
+    );
     if n > 0 {
         // SAFETY: caller contract — room for n bytes.
         unsafe { s.add(sink.at.min(n - 1)).write(0) };
@@ -784,7 +794,12 @@ pub unsafe extern "C" fn steelc_vdprintf(fd: i32, fmt: *const u8, mut ap: VaList
     // SAFETY: caller contract.
     let fmt = unsafe { core::slice::from_raw_parts(fmt, cstr_len(fmt)) };
     let mut sink = FdSink { fd, err: false };
-    let r = sfmt::format(fmt, &mut VaArgs(&mut ap), &mut sink);
+    let r = sfmt::format(
+        fmt,
+        &mut VaArgs(&mut ap),
+        &mut sink,
+        crate::locale::cur_utf8(),
+    );
     if sink.err {
         return -1;
     }
@@ -819,7 +834,12 @@ pub unsafe extern "C" fn steelc_vasprintf(
         cap: 0,
         oom: false,
     };
-    let r = sfmt::format(fmt, &mut VaArgs(&mut ap), &mut sink);
+    let r = sfmt::format(
+        fmt,
+        &mut VaArgs(&mut ap),
+        &mut sink,
+        crate::locale::cur_utf8(),
+    );
     if sink.oom {
         if !sink.p.is_null() {
             steelc_alloc::free(sink.p.cast());

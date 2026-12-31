@@ -25,7 +25,13 @@
 //! (Eisel-Lemire 128-bit fast path with SWAR digit scanning; exact
 //! big-int halfway walk as the rare fallback and as the oracle; hex
 //! floats) and the strtol family; scanf floats route through the same
-//! core. TODO phase F: %Lf (long double), wide-char streams,
+//! core.
+//! Phase W delivered: wide stdio (musl model: byte-buffered streams,
+//! wchar<->multibyte at the edges) — fwide/fputwc/fgetwc/fputws/
+//! fgetws/ungetwc plus the wprintf family, which reuses the ONE printf
+//! core through wide sinks (fmt::Sink::payload, the WideSink mirror of
+//! strto's ByteSrc). TODO phase W2: the wscanf family (generify
+//! scan::Source the same way). TODO phase F: %Lf (long double),
 //! fmemopen/open_memstream, errno/ERANGE (take-charge __errno_location).
 #![no_std]
 
@@ -38,6 +44,7 @@ mod pow5;
 pub mod ring;
 pub mod scan;
 pub mod strto;
+pub mod wide;
 
 pub use file::{flush_all, File, DEFAULT_BUF, EOF, FULL, LINE, NONE};
 

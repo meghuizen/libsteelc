@@ -14,10 +14,110 @@
 //! walking the va_list out of sync. Width/precision are capped so a
 //! hostile format cannot ask for gigabyte padding.
 
-/// Where formatted bytes go.
+use steelc_cstd::mb;
+
+/// A %c/%s-family conversion argument (byte or wide, single or string).
+#[derive(Clone, Copy)]
+pub enum Payload {
+    /// %s: a NUL-terminated byte string.
+    Str(*const u8),
+    /// %ls / %S: a NUL-terminated wide (wchar_t = u32) string.
+    WStr(*const u32),
+    /// %c: one byte argument.
+    Char(u8),
+    /// %lc / %C: one wchar_t argument.
+    WChar(u32),
+}
+
+/// Where formatted output goes. The formatter core emits three kinds of
+/// text: ASCII it produced itself (`put` — digits, padding, signs,
+/// converted literal format text), and %c/%s-family payloads
+/// (`payload`), which may need byte<->wide conversion depending on the
+/// sink. Byte sinks only implement `put`; the provided defaults give
+/// them musl's vfprintf semantics (%ls/%lc encoded with wcrtomb, width
+/// and precision counted in BYTES). Wide sinks (vfwprintf/vswprintf)
+/// override `payload` and `text_units` so width, precision and the
+/// return value count WIDE CHARACTERS (musl's vfwprintf).
 pub trait Sink {
     /// Deliver bytes; false aborts formatting (stream error).
     fn put(&mut self, s: &[u8]) -> bool;
+
+    /// How many output units `put(s)` contributes to the return count
+    /// (wide sinks: characters of the multibyte text, not bytes).
+    fn text_units(&self, s: &[u8]) -> usize {
+        s.len()
+    }
+
+    /// Measure (emit = false) or emit (true) a payload, limited to
+    /// `prec` output units. Returns the unit count; None aborts
+    /// formatting (EILSEQ or sink failure). `utf8` is the active
+    /// LC_CTYPE (byte<->wide conversions go through steelc-cstd::mb).
+    ///
+    /// # Safety
+    /// `Str`/`WStr` payloads are NUL-terminated readable strings (the
+    /// C contract of %s/%ls); `prec` bounds the scan in units.
+    unsafe fn payload(&mut self, p: Payload, prec: usize, emit: bool, utf8: bool) -> Option<usize> {
+        match p {
+            Payload::Str(s) => {
+                // SAFETY: caller contract — NUL-terminated; the scan is
+                // bounded by prec (musl: %.3s never reads past 3).
+                unsafe {
+                    let mut n = 0usize;
+                    while n < prec && *s.add(n) != 0 {
+                        n += 1;
+                    }
+                    if emit && !self.put(core::slice::from_raw_parts(s, n)) {
+                        return None;
+                    }
+                    Some(n)
+                }
+            }
+            Payload::WStr(ws) => {
+                // musl vfprintf %ls: wide chars encoded one by one;
+                // precision counts BYTES and never splits a character.
+                let mut units = 0usize;
+                let mut i = 0usize;
+                loop {
+                    // SAFETY: caller contract — NUL-terminated.
+                    let wc = unsafe { *ws.add(i) };
+                    if wc == 0 {
+                        break;
+                    }
+                    let mut buf = [0u8; 4];
+                    let n = mb::wcrtomb(&mut buf, wc, utf8);
+                    if n == mb::ILSEQ {
+                        return None; // EILSEQ, musl returns -1
+                    }
+                    if units + n > prec {
+                        break;
+                    }
+                    if emit && !self.put(&buf[..n]) {
+                        return None;
+                    }
+                    units += n;
+                    i += 1;
+                }
+                Some(units)
+            }
+            Payload::Char(c) => {
+                if emit && !self.put(&[c]) {
+                    return None;
+                }
+                Some(1)
+            }
+            Payload::WChar(wc) => {
+                let mut buf = [0u8; 4];
+                let n = mb::wcrtomb(&mut buf, wc, utf8);
+                if n == mb::ILSEQ {
+                    return None;
+                }
+                if emit && !self.put(&buf[..n]) {
+                    return None;
+                }
+                Some(n)
+            }
+        }
+    }
 }
 
 /// Where conversion arguments come from.
@@ -53,9 +153,11 @@ enum Len {
     J,
 }
 
-/// Format `fmt` into `sink`. Returns bytes produced, or None on an
-/// invalid/unsupported format or sink failure (C returns -1).
-pub fn format(fmt: &[u8], args: &mut dyn Args, sink: &mut dyn Sink) -> Option<usize> {
+/// Format `fmt` into `sink`. Returns output units produced (bytes for
+/// byte sinks, wide chars for wide sinks), or None on an invalid/
+/// unsupported format or sink failure (C returns -1). `utf8` is the
+/// active LC_CTYPE, used by byte<->wide payload conversions.
+pub fn format(fmt: &[u8], args: &mut dyn Args, sink: &mut dyn Sink, utf8: bool) -> Option<usize> {
     let mut out = Counted { inner: sink, n: 0 };
     let mut i = 0usize;
     while i < fmt.len() {
@@ -202,30 +304,30 @@ pub fn format(fmt: &[u8], args: &mut dyn Args, sink: &mut dyn Sink) -> Option<us
                     return None;
                 }
             }
-            b'c' => {
-                let b = [args.int() as u8];
-                if !pad_emit(&mut out, &b, width, flags) {
+            b'c' | b'C' => {
+                let wide = conv == b'C' || len == Len::L;
+                let v = args.int();
+                let p = if wide {
+                    Payload::WChar(v as u32)
+                } else {
+                    Payload::Char(v as u8)
+                };
+                if !payload_emit(&mut out, p, usize::MAX, width, flags, utf8) {
                     return None;
                 }
             }
-            b's' => {
-                let p = args.ptr() as *const u8;
-                let s: &[u8] = if p.is_null() {
-                    b"(null)"
+            b's' | b'S' => {
+                let wide = conv == b'S' || len == Len::L;
+                let raw = args.ptr();
+                let max = prec.unwrap_or(usize::MAX);
+                let p = if wide && raw != 0 {
+                    Payload::WStr(raw as *const u32)
+                } else if raw == 0 {
+                    Payload::Str(c"(null)".as_ptr().cast())
                 } else {
-                    // SAFETY: C contract — %s points at a NUL-terminated
-                    // string; precision bounds the scan (musl behavior).
-                    unsafe {
-                        let max = prec.unwrap_or(usize::MAX);
-                        let mut n = 0usize;
-                        while n < max && *p.add(n) != 0 {
-                            n += 1;
-                        }
-                        core::slice::from_raw_parts(p, n)
-                    }
+                    Payload::Str(raw as *const u8)
                 };
-                let s = &s[..s.len().min(prec.unwrap_or(usize::MAX))];
-                if !pad_emit(&mut out, s, width, flags) {
+                if !payload_emit(&mut out, p, max, width, flags, utf8) {
                     return None;
                 }
             }
@@ -280,7 +382,7 @@ struct Counted<'a> {
 
 impl Counted<'_> {
     fn put_counted(&mut self, s: &[u8]) -> bool {
-        self.n += s.len();
+        self.n += self.inner.text_units(s);
         self.inner.put(s)
     }
 
@@ -295,6 +397,33 @@ impl Counted<'_> {
         }
         true
     }
+}
+
+/// %c/%s-family emission: measure the payload in sink units, pad to
+/// `width`, emit, pad. Two passes over the argument (measure + emit),
+/// both bounded by `prec`.
+fn payload_emit(
+    out: &mut Counted,
+    p: Payload,
+    prec: usize,
+    width: usize,
+    flags: u32,
+    utf8: bool,
+) -> bool {
+    // SAFETY: C contract of %s/%ls — NUL-terminated; prec bounds scans.
+    let Some(units) = (unsafe { out.inner.payload(p, prec, false, utf8) }) else {
+        return false;
+    };
+    let pad = width.saturating_sub(units);
+    if flags & F_MINUS == 0 && !out.fill(b' ', pad) {
+        return false;
+    }
+    // SAFETY: as above; the emit pass writes what measure counted.
+    if unsafe { out.inner.payload(p, prec, true, utf8) }.is_none() {
+        return false;
+    }
+    out.n += units;
+    flags & F_MINUS == 0 || out.fill(b' ', pad)
 }
 
 fn pad_emit(out: &mut Counted, body: &[u8], width: usize, flags: u32) -> bool {

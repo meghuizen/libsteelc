@@ -208,10 +208,25 @@ documented deviation: the alternatives are refusing backrefs entirely
 
 ## Strings, locale and the multibyte engine
 
-- **No locale attack surface.** The only locale is C with built-in UTF-8
-  (musl's model): no locale file parser, no gconv/iconv module loader,
-  no LOCPATH. setlocale selects between byte-based C and C.UTF-8 and
-  nothing else.
+- **No locale attack surface.** The only locales are C and C.UTF-8
+  (musl's builtins): no locale file parser, no gconv/iconv module
+  loader, no LOCPATH/MUSL_LOCPATH. setlocale selects between byte-based
+  C and C.UTF-8 and nothing else; locale_t is a pointer to one of two
+  STATIC immutable tables, so newlocale/duplocale never allocate,
+  freelocale never frees, and a locale_t can never dangle or be
+  use-after-freed. Deliberate boundary: dynamic locale loading will not
+  be added. (Deviation from musl, documented in cstd/src/locale.rs:
+  musl remembers arbitrary locale names for gettext; we normalize them
+  to "C.UTF-8" — behavior identical, only the reported name differs.)
+- **iconv fails closed.** Only the Unicode charsets are built (UTF-8,
+  UTF-16/32/UCS-2 in all endiannesses, Latin-1, ASCII, wchar_t); every
+  legacy 8-bit/CJK name gets EINVAL at iconv_open. CVE-2025-26519
+  (musl's EUC-KR OOB write) is structurally absent: that decoder does
+  not exist here, and the regression test pins the EINVAL outcome
+  (cstd/src/iconv.rs). The engine is bounds-checked safe Rust, fuzzed
+  by fuzz/iconv_conv.rs. Legacy tables, when they come (TODO phase 2),
+  go behind the `iconv-legacy` cargo feature (OpenWrt size-hack
+  lesson) with the standing table-bounds rules.
 - **Strict UTF-8.** The multibyte engine rejects overlong forms,
   surrogates and values above U+10FFFF with EILSEQ at musl's exact
   position (musl's state machine, ported). UTF-16 exists only at the

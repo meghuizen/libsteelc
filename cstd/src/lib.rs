@@ -21,6 +21,7 @@ pub mod fnmatch;
 pub mod fs;
 pub mod getopt;
 pub mod glob;
+pub mod iconv;
 pub mod inet;
 pub mod locale;
 pub mod mb;

@@ -130,3 +130,9 @@ name = "vdso_parse"
 path = "fuzz_targets/vdso_parse.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "iconv_conv"
+path = "fuzz_targets/iconv_conv.rs"
+test = false
+doc = false

@@ -30,6 +30,12 @@ impl Sink for Cap {
 }
 
 fuzz_target!(|data: &[u8]| {
-    static S: &[u8] = b"payload\0";
-    let _ = format(data, &mut Fake { s: S }, &mut Cap(0));
+    // The pointer payload doubles as %s (byte string) and %ls (wide
+    // string): 4-aligned, with both a NUL byte and a NUL wide char.
+    #[repr(align(4))]
+    struct Aligned([u8; 12]);
+    static S: Aligned = Aligned(*b"payload\0\0\0\0\0");
+    for utf8 in [true, false] {
+        let _ = format(data, &mut Fake { s: &S.0 }, &mut Cap(0), utf8);
+    }
 });
