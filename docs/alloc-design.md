@@ -75,8 +75,14 @@ remote path, zero atomics on the local path.
 - **Randomized placement.** Allocation picks a random set bit from the slab's
   free bitmap, not the lowest; slab base offsets inside segments are
   randomized from `getrandom(2)` seed material.
-- **Quarantine.** Freed slots enter a per-class ring before becoming
-  allocatable again, breaking immediate use-after-free reuse.
+- **Quarantine.** Freed slots enter a per-shard FIFO ring before becoming
+  allocatable again, breaking immediate use-after-free reuse. The ring is
+  double-bounded: 128 entries, and a 256 KiB byte budget
+  (`RING_BYTES_MAX`) so large-class entries evict older ones early —
+  without the byte bound the ring could pin 128 x 16 KiB = 2 MiB of
+  freed-but-committed storage per shard (the main RSS ratchet in the
+  cross-libc bench). Small classes never reach the byte cap, so their
+  reuse delay stays the full 128 entries.
 - **Zero-on-free** for small classes — bounded by `ZERO_MAX` (1 KiB) on
   every free path, owner and cross-shard alike; classes above it are
   zeroed by calloc at allocation and re-zeroed by the kernel on slab
@@ -107,6 +113,10 @@ never the default.
 - Fully free slabs beyond a small per-heap watermark are decommitted with
   `MADV_DONTNEED` — not `MADV_FREE`, whose pages can return with stale data
   and would break the free-memory-is-zero invariant on rebind.
+- The parked-huge cache keeps its pages committed (that is its point:
+  decommit would turn reuse into page faults), so it is byte-budgeted per
+  shard (`HUGE_CACHE_BYTES` = 256 KiB, one max-size region) rather than
+  slot-counted — 4 slots x 256 KiB would retain 1 MiB per shard.
 - Fully free segments after hysteresis: first into a small **segment cache**
   (decommitted with `MADV_DONTNEED`: VA kept, kernel re-zeroes on next
   touch, so the free-memory-is-zero invariant survives reuse and mmap/munmap
