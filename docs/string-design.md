@@ -73,7 +73,7 @@ semantics, not hardening.
 - strdup/strndup via steelc-alloc (ENOMEM on failure).
 - strerror_r (both XSI and GNU forms — musl exports `strerror_r` with
   XSI semantics and `__xpg_strerror_r`), strsignal (musl's table).
-- qsort + qsort_r: musl-style smoothsort — O(n log n) worst case, O(1)
+- qsort + qsort_r: musl-style smoothsort (see docs/distro-patch-lessons.md: CVE-2026-40200 guards required) — O(n log n) worst case, O(1)
   extra memory, no recursion, adversarial-comparator safe. bsearch is
   trivial. Bench against glibc's mergesort later; correctness and
   bounded resources first.

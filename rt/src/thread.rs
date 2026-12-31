@@ -18,6 +18,9 @@ use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use steelc_sys as sys;
 
 /// musl's default stack size.
+/// TODO phase 2: honor PT_GNU_STACK's size as the default, as musl
+/// does since 1.1.21 (docs/distro-patch-lessons.md) — rt already
+/// parses program headers at boot.
 pub const DEFAULT_STACK: usize = 128 * 1024;
 /// musl's default guard size.
 pub const DEFAULT_GUARD: usize = 8 * 1024;
