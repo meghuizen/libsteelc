@@ -46,8 +46,7 @@ unsafe fn rot(p: *mut *mut Node, x: *mut Node, dir: usize) -> c_int {
         let z = (*y).a[1 - dir];
         let hx = (*x).h;
         let hz = height(z);
-        let out;
-        if hz > height((*y).a[dir]) {
+        let out = if hz > height((*y).a[dir]) {
             // Double rotation through z.
             (*x).a[dir] = (*z).a[1 - dir];
             (*y).a[1 - dir] = (*z).a[dir];
@@ -56,15 +55,15 @@ unsafe fn rot(p: *mut *mut Node, x: *mut Node, dir: usize) -> c_int {
             (*x).h = hz;
             (*y).h = hz;
             (*z).h = hz + 1;
-            out = z;
+            z
         } else {
             // Single rotation.
             (*x).a[dir] = z;
             (*y).a[1 - dir] = x;
             (*x).h = hz + 1;
             (*y).h = hz + 2;
-            out = y;
-        }
+            y
+        };
         *p = out;
         (*out).h - hx
     }
@@ -195,8 +194,7 @@ pub unsafe fn tdelete(key: *const c_void, rootp: *mut *mut c_void, cmp: CmpFn) -
             n = (*n).a[dir];
         }
         let parent = *a[i - 2];
-        let child;
-        if !(*n).a[0].is_null() {
+        let child = if !(*n).a[0].is_null() {
             // Free the in-order predecessor instead of the found node.
             let deleted = n;
             a[i] = &raw mut (*n).a[0];
@@ -208,10 +206,10 @@ pub unsafe fn tdelete(key: *const c_void, rootp: *mut *mut c_void, cmp: CmpFn) -
                 n = (*n).a[1];
             }
             (*deleted).key = (*n).key;
-            child = (*n).a[0];
+            (*n).a[0]
         } else {
-            child = (*n).a[1];
-        }
+            (*n).a[1]
+        };
         steelc_alloc::free(n.cast());
         i -= 1;
         *a[i] = child;
