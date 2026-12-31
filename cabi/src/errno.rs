@@ -5,6 +5,8 @@
 
 /// Linux errno values used by this crate's wrappers.
 pub mod err {
+    /// Argument list too long / no room in the iconv output buffer.
+    pub const E2BIG: i32 = 7;
     /// Permission denied.
     pub const EACCES: i32 = 13;
     /// Out of memory.

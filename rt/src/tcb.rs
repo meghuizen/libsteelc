@@ -78,6 +78,10 @@ pub struct Tcb {
     /// rseq(2) area (registered best-effort at thread start; internal
     /// only, the musl ABI exports nothing rseq).
     pub rseq: RseqArea,
+    /// uselocale(3) state, owned by cabi's locale layer (same per-thread
+    /// model as errno: rt only reserves the storage). 0 = the global
+    /// locale; otherwise an opaque locale_t pointer value.
+    pub locale: usize,
     /// dlerror state, owned by steelc-ld (same per-thread model as errno:
     /// rt only reserves the storage). Nonzero = a message is pending.
     pub dl_err_pending: u32,

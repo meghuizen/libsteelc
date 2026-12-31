@@ -120,6 +120,7 @@ name = "steelc-stdio"
 version = "0.0.1"
 dependencies = [
  "steelc-alloc",
+ "steelc-cstd",
  "steelc-rt",
  "steelc-sys",
 ]

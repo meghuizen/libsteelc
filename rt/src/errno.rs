@@ -38,3 +38,19 @@ pub fn get() -> i32 {
     // SAFETY: as in `set`.
     unsafe { *location() }
 }
+
+/// Fallback uselocale cell for threads whose TCB is not ours (hosted
+/// only; same model as FOREIGN_ERRNO).
+static FOREIGN_LOCALE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Address of the calling thread's uselocale(3) cell (0 = the global
+/// locale; otherwise an opaque locale_t value owned by cabi's locale
+/// layer). Same ownership-detection rules as [`location`].
+pub fn locale_cell() -> *mut usize {
+    if Tcb::is_ours() {
+        // SAFETY: magic verified: the TP points at an rt TCB.
+        unsafe { &raw mut (*Tcb::current()).locale }
+    } else {
+        FOREIGN_LOCALE.as_ptr()
+    }
+}

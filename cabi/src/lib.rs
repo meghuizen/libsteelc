@@ -19,7 +19,9 @@ mod fd;
 mod fs;
 mod getopt;
 mod glob;
+mod iconv;
 mod ifaddrs;
+mod locale;
 mod math;
 mod netdb;
 pub(crate) mod posix;
@@ -41,6 +43,7 @@ mod time;
 mod unistd;
 mod wchar;
 mod wctype;
+mod wstdio;
 
 /// Compiler-contract mem symbols (freestanding only): rustc/LLVM codegen
 /// emits calls to unprefixed memcpy/memset/memmove/memcmp; hosted links

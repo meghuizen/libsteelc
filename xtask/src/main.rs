@@ -911,6 +911,11 @@ const LIBC_TEST_SUBSET: &[&str] = &[
     "wcsstr",
     "wcstol",
     "strtod_simple",
+    // Locale / iconv / wide stdio (phase W).
+    "iconv_open",
+    "mbc",
+    "clocale_mbfuncs",
+    "swprintf",
 ];
 
 /// Build and run the libc-test subset against dist/<host>/lib/libc.a and
