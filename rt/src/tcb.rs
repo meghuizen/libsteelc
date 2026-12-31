@@ -63,6 +63,13 @@ pub struct Tcb {
     pub cache_next: AtomicUsize,
     /// Cancellation word (pthread layer: pending/disabled bits).
     pub cancel: AtomicU32,
+    /// Cleanup-handler list head (pthread layer; LIFO of stack nodes).
+    pub cleanup: usize,
+    /// Kernel robust-mutex list head: {list, futex_offset, pending}. The
+    /// list word must point at itself when empty (kernel contract).
+    pub robust_head: [usize; 3],
+    /// set_robust_list has been called for this thread.
+    pub robust_registered: bool,
     /// rseq(2) area (registered best-effort at thread start; internal
     /// only, the musl ABI exports nothing rseq).
     pub rseq: RseqArea,

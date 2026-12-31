@@ -20,6 +20,7 @@
 
 pub mod barrier;
 pub mod cancel;
+pub mod cleanup;
 pub mod cond;
 pub mod mutex;
 pub mod once;

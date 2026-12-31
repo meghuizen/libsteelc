@@ -35,9 +35,16 @@ pub mod fork;
 pub mod hwcaps;
 pub mod tcb;
 pub mod thread;
+pub mod vdso;
 
 pub use fork::fork;
 pub use thread::{spawn, Thread};
+
+/// AT_SECURE: true for setuid-ish execution; the gate for any future
+/// environment-derived knob (none exist by design, SECURITY.md).
+pub fn secure() -> bool {
+    auxv::get().secure
+}
 
 /// Hwcap detection; fills the simdstr dispatch tables BEFORE the RELRO
 /// seal, read-only afterwards (TODO phase 2 simdstr: the dispatch table

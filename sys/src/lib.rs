@@ -62,6 +62,18 @@ pub mod futex {
     pub const CLOCK_REALTIME: usize = 256;
     /// Match-any bitset for FUTEX_WAIT_BITSET.
     pub const BITSET_ANY: usize = 0xffff_ffff;
+    /// FUTEX_LOCK_PI (6) | FUTEX_PRIVATE_FLAG.
+    pub const LOCK_PI_PRIVATE: usize = 6 | 128;
+    /// FUTEX_UNLOCK_PI (7) | FUTEX_PRIVATE_FLAG.
+    pub const UNLOCK_PI_PRIVATE: usize = 7 | 128;
+    /// FUTEX_TRYLOCK_PI (8) | FUTEX_PRIVATE_FLAG.
+    pub const TRYLOCK_PI_PRIVATE: usize = 8 | 128;
+    /// Kernel-set in a robust/PI futex word: the owner died.
+    pub const OWNER_DIED: u32 = 0x4000_0000;
+    /// Kernel/user-set: waiters exist on a tid-valued futex word.
+    pub const WAITERS: u32 = 0x8000_0000;
+    /// The tid bits of a robust/PI futex word.
+    pub const TID_MASK: u32 = 0x3fff_ffff;
 }
 
 /// futex(2) FUTEX_WAIT (shared): for words the KERNEL wakes — the
@@ -414,6 +426,71 @@ pub fn futex_requeue(
             requeue.min(i32::MAX as u32) as usize,
             addr2 as *const _ as usize,
             expected as usize,
+        )
+    }
+}
+
+/// set_robust_list(2): hand the kernel this thread's robust-mutex list
+/// head (3 words: list, futex_offset, list_op_pending). On thread death
+/// the kernel walks it, sets OWNER_DIED in each held futex word and wakes
+/// one waiter.
+///
+/// # Safety
+/// `head` must stay valid for the thread's lifetime.
+pub unsafe fn set_robust_list(head: *mut usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::SET_ROBUST_LIST, head as usize, 3 * 8, 0) }
+}
+
+/// futex(2) FUTEX_LOCK_PI: kernel-arbitrated priority-inheriting lock,
+/// optionally bounded by an absolute CLOCK_REALTIME deadline in ns.
+/// Returns 0 (word now holds our tid, possibly with flag bits) or -errno.
+pub fn futex_lock_pi(addr: &core::sync::atomic::AtomicU32, abs_ns: Option<i64>) -> isize {
+    let ts = abs_ns.map(|ns| [(ns / 1_000_000_000) as usize, (ns % 1_000_000_000) as usize]);
+    // SAFETY: addr is a live, aligned u32; ts (when given) outlives the call.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FUTEX,
+            addr as *const _ as usize,
+            futex::LOCK_PI_PRIVATE,
+            0,
+            ts.as_ref().map_or(0, |t| t.as_ptr() as usize),
+            0,
+            0,
+        )
+    }
+}
+
+/// futex(2) FUTEX_TRYLOCK_PI: like lock_pi but never blocks (-EAGAIN when
+/// held). Handles owner-died handoff, unlike a bare CAS.
+pub fn futex_trylock_pi(addr: &core::sync::atomic::AtomicU32) -> isize {
+    // SAFETY: addr is a live, aligned u32.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FUTEX,
+            addr as *const _ as usize,
+            futex::TRYLOCK_PI_PRIVATE,
+            0,
+            0,
+            0,
+            0,
+        )
+    }
+}
+
+/// futex(2) FUTEX_UNLOCK_PI: release a PI lock the fast path could not
+/// (waiters present). Returns 0 or -errno.
+pub fn futex_unlock_pi(addr: &core::sync::atomic::AtomicU32) -> isize {
+    // SAFETY: addr is a live, aligned u32.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FUTEX,
+            addr as *const _ as usize,
+            futex::UNLOCK_PI_PRIVATE,
+            0,
+            0,
+            0,
+            0,
         )
     }
 }

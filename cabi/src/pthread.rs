@@ -8,7 +8,7 @@ use steelc_thread::cond::Cond;
 use steelc_thread::mutex::Mutex;
 use steelc_thread::pthread::{self, Attr, CStart};
 use steelc_thread::rwlock::RwLock;
-use steelc_thread::{cancel, once, spin, tsd, EINVAL};
+use steelc_thread::{cancel, cleanup, once, spin, tsd, EINVAL};
 
 /// # Safety
 /// C contract of pthread_create.
@@ -134,8 +134,7 @@ pub unsafe extern "C" fn steelc_pthread_mutex_init(m: *mut Mutex, attr: *const u
         return EINVAL;
     }
     // SAFETY: caller provides pthread_mutex_t storage.
-    unsafe { (*m).init(typ) };
-    0
+    unsafe { (*m).init(typ) }
 }
 
 /// # Safety
@@ -164,9 +163,52 @@ pub unsafe extern "C" fn steelc_pthread_mutexattr_settype(attr: *mut u32, typ: i
     if attr.is_null() || !(0..=2).contains(&typ) {
         return EINVAL;
     }
-    // SAFETY: initialized attr per contract.
-    unsafe { attr.write(typ as u32) };
+    // SAFETY: initialized attr per contract; keep the flag bits.
+    unsafe { attr.write(*attr & !3 | typ as u32) };
     0
+}
+
+/// # Safety
+/// C contract of pthread_mutexattr_setrobust (STALLED 0 / ROBUST 1).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_mutexattr_setrobust(attr: *mut u32, robust: i32) -> i32 {
+    if attr.is_null() || !(0..=1).contains(&robust) {
+        return EINVAL;
+    }
+    // SAFETY: initialized attr per contract.
+    unsafe { attr.write(*attr & !steelc_thread::mutex::ROBUST | (robust as u32) << 4) };
+    0
+}
+
+/// # Safety
+/// C contract of pthread_mutexattr_setprotocol (NONE 0 / INHERIT 1;
+/// PRIO_PROTECT needs ceilings, TODO — ENOTSUP).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_mutexattr_setprotocol(attr: *mut u32, proto: i32) -> i32 {
+    match proto {
+        _ if attr.is_null() => EINVAL,
+        0 => {
+            // SAFETY: initialized attr per contract.
+            unsafe { attr.write(*attr & !steelc_thread::mutex::PRIO_INHERIT) };
+            0
+        }
+        1 => {
+            // SAFETY: initialized attr per contract.
+            unsafe { attr.write(*attr | steelc_thread::mutex::PRIO_INHERIT) };
+            0
+        }
+        2 => 95, // ENOTSUP
+        _ => EINVAL,
+    }
+}
+
+/// # Safety
+/// C contract of pthread_mutex_consistent (robust mutex held in
+/// EOWNERDEAD state).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_mutex_consistent(m: *mut Mutex) -> i32 {
+    // SAFETY: initialized mutex per contract.
+    unsafe { (*m).consistent() }
 }
 
 /// # Safety
@@ -541,4 +583,48 @@ pub unsafe extern "C" fn steelc_pthread_setcancelstate(state: i32, old: *mut i32
 pub unsafe extern "C" fn steelc_pthread_testcancel() {
     // SAFETY: caller contract.
     unsafe { cancel::testcancel() }
+}
+
+/// # Safety
+/// C contract of pthread_rwlock_timedrdlock (absolute CLOCK_REALTIME).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_rwlock_timedrdlock(rw: *mut RwLock, ts: *const i64) -> i32 {
+    if ts.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: a timespec is two words; initialized rwlock per contract.
+    unsafe { (*rw).timedrdlock(*ts * 1_000_000_000 + *ts.add(1)) }
+}
+
+/// # Safety
+/// C contract of pthread_rwlock_timedwrlock (absolute CLOCK_REALTIME).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_pthread_rwlock_timedwrlock(rw: *mut RwLock, ts: *const i64) -> i32 {
+    if ts.is_null() {
+        return EINVAL;
+    }
+    // SAFETY: a timespec is two words; initialized rwlock per contract.
+    unsafe { (*rw).timedwrlock(*ts * 1_000_000_000 + *ts.add(1)) }
+}
+
+/// # Safety
+/// Runtime half of the pthread_cleanup_push macro: `cb` is the caller's
+/// stack node, live until the matching pop.
+#[no_mangle]
+pub unsafe extern "C" fn _steelc_pthread_cleanup_push(
+    cb: *mut cleanup::Ptcb,
+    f: Option<extern "C" fn(*mut u8)>,
+    arg: *mut u8,
+) {
+    // SAFETY: caller contract.
+    unsafe { cleanup::push(cb, f, arg) }
+}
+
+/// # Safety
+/// Runtime half of the pthread_cleanup_pop macro: `cb` is the node of the
+/// matching push on this thread.
+#[no_mangle]
+pub unsafe extern "C" fn _steelc_pthread_cleanup_pop(cb: *mut cleanup::Ptcb, run: i32) {
+    // SAFETY: caller contract.
+    unsafe { cleanup::pop(cb, run) }
 }

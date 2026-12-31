@@ -174,3 +174,20 @@ fn fork_bomb_damping_backs_off() {
         "damping missing or fork not EAGAIN"
     );
 }
+
+#[test]
+fn vdso_clock_agrees_with_syscall() {
+    // qemu-user has no vDSO; the fallback must still give sane time.
+    let a = steelc_rt::vdso::clock_gettime_ns(steelc_sys::CLOCK_MONOTONIC);
+    let b = steelc_sys::clock_gettime_ns(steelc_sys::CLOCK_MONOTONIC);
+    assert!(a > 0 && b >= a && b - a < 1_000_000_000);
+    if cfg!(target_arch = "x86_64") {
+        // Real kernel underneath this test: the vDSO must be found.
+        assert!(steelc_rt::vdso::has_vdso_clock());
+    }
+}
+
+#[test]
+fn secure_flag_is_off_for_tests() {
+    assert!(!steelc_rt::secure());
+}

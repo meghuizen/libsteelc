@@ -59,7 +59,7 @@ static HOOK_SET: AtomicU32 = AtomicU32::new(0);
 pub fn create(out: &mut usize, attr: Option<&Attr>, f: CStart, arg: *mut u8) -> i32 {
     if HOOK_SET.swap(1, Ordering::AcqRel) == 0 {
         // TSD destructors run on every thread exit path from now on.
-        rtt::set_exit_hook(crate::tsd::run_dtors);
+        rtt::set_exit_hook(crate::cleanup::thread_exit_hook);
     }
     let carrier = steelc_alloc::malloc(size_of::<Carrier>()) as *mut Carrier;
     if carrier.is_null() {

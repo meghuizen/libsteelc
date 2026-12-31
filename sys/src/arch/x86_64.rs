@@ -43,6 +43,8 @@ pub mod nr {
     pub const ARCH_PRCTL: usize = 158;
     /// clock_gettime(2)
     pub const CLOCK_GETTIME: usize = 228;
+    /// set_robust_list(2)
+    pub const SET_ROBUST_LIST: usize = 273;
     /// futex(2)
     pub const FUTEX: usize = 202;
 }

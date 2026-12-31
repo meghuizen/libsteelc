@@ -4,7 +4,7 @@
 //! musl: POSIX leaves the policy open; writer starvation is the
 //! application's problem to structure around).
 //!
-//! TODO phase C remainder: timedrdlock/timedwrlock.
+//! Timed variants take the POSIX absolute CLOCK_REALTIME deadline.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 use steelc_sys as sys;
@@ -23,6 +23,17 @@ pub struct RwLock {
 const _: () = assert!(size_of::<RwLock>() == 56); // musl pthread_rwlock_t, 64-bit
 const _: () = assert!(align_of::<RwLock>() <= 8);
 
+/// Sleep on the word; true = deadline passed.
+fn wait_word(w: &AtomicU32, expected: u32, deadline: Option<i64>) -> bool {
+    match deadline {
+        None => {
+            sys::futex_wait(w, expected);
+            false
+        }
+        Some(abs_ns) => sys::futex_wait_abstime(w, expected, abs_ns, true) == -110,
+    }
+}
+
 impl RwLock {
     /// pthread_rwlock_init.
     pub fn init(&mut self) {
@@ -31,17 +42,27 @@ impl RwLock {
 
     /// pthread_rwlock_rdlock.
     pub fn rdlock(&self) -> i32 {
+        self.rdlock_inner(None)
+    }
+
+    /// pthread_rwlock_timedrdlock (absolute CLOCK_REALTIME ns).
+    pub fn timedrdlock(&self, abs_ns: i64) -> i32 {
+        self.rdlock_inner(Some(abs_ns))
+    }
+
+    fn rdlock_inner(&self, deadline: Option<i64>) -> i32 {
         loop {
             let s = self.state.load(Ordering::Relaxed);
             if s & !WAITING == WRITER {
                 // Writer holds it: sleep with the waiter bit advertised.
-                if self
+                if (self
                     .state
                     .compare_exchange(s, s | WAITING, Ordering::Relaxed, Ordering::Relaxed)
                     .is_ok()
-                    || s & WAITING != 0
+                    || s & WAITING != 0)
+                    && wait_word(&self.state, s | WAITING, deadline)
                 {
-                    sys::futex_wait(&self.state, s | WAITING);
+                    return crate::ETIMEDOUT;
                 }
                 continue;
             }
@@ -77,6 +98,15 @@ impl RwLock {
 
     /// pthread_rwlock_wrlock.
     pub fn wrlock(&self) -> i32 {
+        self.wrlock_inner(None)
+    }
+
+    /// pthread_rwlock_timedwrlock (absolute CLOCK_REALTIME ns).
+    pub fn timedwrlock(&self, abs_ns: i64) -> i32 {
+        self.wrlock_inner(Some(abs_ns))
+    }
+
+    fn wrlock_inner(&self, deadline: Option<i64>) -> i32 {
         loop {
             let s = self.state.load(Ordering::Relaxed);
             if s & !WAITING == 0 {
@@ -94,13 +124,14 @@ impl RwLock {
                 }
                 continue;
             }
-            if self
+            if (self
                 .state
                 .compare_exchange(s, s | WAITING, Ordering::Relaxed, Ordering::Relaxed)
                 .is_ok()
-                || s & WAITING != 0
+                || s & WAITING != 0)
+                && wait_word(&self.state, s | WAITING, deadline)
             {
-                sys::futex_wait(&self.state, s | WAITING);
+                return crate::ETIMEDOUT;
             }
         }
     }

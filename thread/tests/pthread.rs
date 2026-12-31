@@ -459,3 +459,225 @@ fn cancel_at_testcancel() {
     assert_eq!(unsafe { pthread::join(t, Some(&mut ret)) }, 0);
     assert_eq!(ret as usize, steelc_thread::cancel::CANCELED);
 }
+
+use steelc_thread::mutex::{ENOTRECOVERABLE, EOWNERDEAD, PRIO_INHERIT, ROBUST};
+
+/// A small integer smuggled through a retval pointer (stage codes).
+fn code(v: usize) -> *mut u8 {
+    core::ptr::without_provenance_mut(v)
+}
+
+static ROB: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+
+extern "C" fn rob_dier(_: *mut u8) -> *mut u8 {
+    assert_eq!(ROB.lock(), 0);
+    pthread::exit(core::ptr::null_mut()) // dies holding it; kernel marks OWNER_DIED
+}
+
+// Robust operations need a TCB of ours (the robust-list head lives in
+// it), so the verifying side also runs on an rt-spawned thread, never on
+// the harness thread, whose TCB belongs to the host libc. Returns a
+// failed stage number; 0 = ok, 99 = skip (under qemu-user
+// set_robust_list is ENOSYS, the kernel never marks OWNER_DIED, and a
+// plain lock would sleep forever — hence trylock).
+extern "C" fn rob_claimer(_: *mut u8) -> *mut u8 {
+    match ROB.trylock() {
+        EOWNERDEAD => {}
+        // EBUSY: no kernel walk (qemu-user). EDEADLK: same, plus the
+        // kernel reused the dier's tid for this thread.
+        steelc_thread::EBUSY | steelc_thread::EDEADLK => return code(99),
+        _ => return code(1),
+    }
+    if ROB.consistent() != 0 {
+        return code(2);
+    }
+    if ROB.unlock() != 0 {
+        return code(3);
+    }
+    if ROB.trylock() != 0 {
+        return code(4); // consistent mutex is normal again
+    }
+    if ROB.unlock() != 0 {
+        return code(5);
+    }
+    core::ptr::null_mut()
+}
+
+#[test]
+fn robust_mutex_owner_death() {
+    unsafe {
+        let m = &ROB as *const _ as *mut Mutex;
+        assert_eq!((*m).init(ROBUST), 0);
+    }
+    let mut t = 0usize;
+    assert_eq!(
+        pthread::create(&mut t, None, rob_dier, core::ptr::null_mut()),
+        0
+    );
+    assert_eq!(unsafe { pthread::join(t, None) }, 0);
+    assert_eq!(
+        pthread::create(&mut t, None, rob_claimer, core::ptr::null_mut()),
+        0
+    );
+    let mut ret: *mut u8 = core::ptr::null_mut();
+    assert_eq!(unsafe { pthread::join(t, Some(&mut ret)) }, 0);
+    if ret as usize == 99 {
+        eprintln!("skipping: kernel robust-list walk unavailable (qemu-user)");
+        return;
+    }
+    assert_eq!(ret as usize, 0, "robust claim stage failed");
+}
+
+static ROB2: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+
+extern "C" fn rob2_dier(_: *mut u8) -> *mut u8 {
+    assert_eq!(ROB2.lock(), 0);
+    pthread::exit(core::ptr::null_mut())
+}
+
+extern "C" fn rob2_claimer(_: *mut u8) -> *mut u8 {
+    match ROB2.trylock() {
+        EOWNERDEAD => {}
+        // EBUSY: no kernel walk (qemu-user). EDEADLK: same, plus the
+        // kernel reused the dier's tid for this thread.
+        steelc_thread::EBUSY | steelc_thread::EDEADLK => return code(99),
+        _ => return code(1),
+    }
+    // Unlock WITHOUT consistent(): permanently unrecoverable.
+    if ROB2.unlock() != 0 {
+        return code(2);
+    }
+    if ROB2.lock() != ENOTRECOVERABLE {
+        return code(3);
+    }
+    if ROB2.trylock() != ENOTRECOVERABLE {
+        return code(4);
+    }
+    core::ptr::null_mut()
+}
+
+#[test]
+fn robust_mutex_poisons_without_consistent() {
+    unsafe {
+        let m = &ROB2 as *const _ as *mut Mutex;
+        assert_eq!((*m).init(ROBUST), 0);
+    }
+    let mut t = 0usize;
+    assert_eq!(
+        pthread::create(&mut t, None, rob2_dier, core::ptr::null_mut()),
+        0
+    );
+    assert_eq!(unsafe { pthread::join(t, None) }, 0);
+    assert_eq!(
+        pthread::create(&mut t, None, rob2_claimer, core::ptr::null_mut()),
+        0
+    );
+    let mut ret: *mut u8 = core::ptr::null_mut();
+    assert_eq!(unsafe { pthread::join(t, Some(&mut ret)) }, 0);
+    if ret as usize == 99 {
+        eprintln!("skipping: kernel robust-list walk unavailable (qemu-user)");
+        return;
+    }
+    assert_eq!(ret as usize, 0, "poison stage failed");
+}
+
+static PI_M: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+static PI_SUM: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn pi_worker(_: *mut u8) -> *mut u8 {
+    for _ in 0..5000 {
+        assert_eq!(PI_M.lock(), 0);
+        let v = PI_SUM.load(Ordering::Relaxed);
+        PI_SUM.store(v + 1, Ordering::Relaxed);
+        assert_eq!(PI_M.unlock(), 0);
+    }
+    core::ptr::null_mut()
+}
+
+#[test]
+fn pi_mutex_mutual_exclusion() {
+    unsafe {
+        let m = &PI_M as *const _ as *mut Mutex;
+        assert_eq!((*m).init(PRIO_INHERIT), 0);
+    }
+    assert_eq!(PI_M.lock(), 0);
+    assert_eq!(PI_M.trylock(), steelc_thread::EBUSY);
+    assert_eq!(PI_M.unlock(), 0);
+    let mut ts = [0usize; 4];
+    for t in &mut ts {
+        assert_eq!(
+            pthread::create(t, None, pi_worker, core::ptr::null_mut()),
+            0
+        );
+    }
+    for t in ts {
+        assert_eq!(unsafe { pthread::join(t, None) }, 0);
+    }
+    assert_eq!(PI_SUM.load(Ordering::Acquire), 20_000);
+}
+
+#[test]
+fn rwlock_timed_times_out() {
+    use steelc_thread::ETIMEDOUT;
+    static TRW: steelc_thread::rwlock::RwLock = unsafe { core::mem::transmute([0u8; 56]) };
+    assert_eq!(TRW.wrlock(), 0);
+    extern "C" fn blocked(_: *mut u8) -> *mut u8 {
+        let dl = steelc_sys::clock_gettime_ns(steelc_sys::CLOCK_REALTIME) + 60_000_000;
+        assert_eq!(TRW.timedrdlock(dl), ETIMEDOUT);
+        let dl = steelc_sys::clock_gettime_ns(steelc_sys::CLOCK_REALTIME) + 60_000_000;
+        assert_eq!(TRW.timedwrlock(dl), ETIMEDOUT);
+        core::ptr::null_mut()
+    }
+    let mut t = 0usize;
+    assert_eq!(
+        pthread::create(&mut t, None, blocked, core::ptr::null_mut()),
+        0
+    );
+    assert_eq!(unsafe { pthread::join(t, None) }, 0);
+    assert_eq!(TRW.unlock(), 0);
+}
+
+static CLEANUP_TRACE: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn push_digit(d: *mut u8) {
+    let _ = CLEANUP_TRACE.try_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+        Some(v.wrapping_mul(10).wrapping_add(d as usize))
+    });
+}
+
+extern "C" fn cleanup_exiter(_: *mut u8) -> *mut u8 {
+    use steelc_thread::cleanup::{self, Ptcb};
+    let mut a = Ptcb {
+        f: None,
+        arg: core::ptr::null_mut(),
+        prev: 0,
+    };
+    let mut b = Ptcb {
+        f: None,
+        arg: core::ptr::null_mut(),
+        prev: 0,
+    };
+    let mut c = Ptcb {
+        f: None,
+        arg: core::ptr::null_mut(),
+        prev: 0,
+    };
+    unsafe {
+        cleanup::push(&mut a, Some(push_digit), code(1));
+        cleanup::push(&mut b, Some(push_digit), code(2));
+        cleanup::push(&mut c, Some(push_digit), code(3));
+        cleanup::pop(&mut c, 0); // popped without running
+    }
+    pthread::exit(core::ptr::null_mut()) // a and b run LIFO: 2 then 1
+}
+
+#[test]
+fn cleanup_handlers_lifo_on_exit() {
+    let mut t = 0usize;
+    assert_eq!(
+        pthread::create(&mut t, None, cleanup_exiter, core::ptr::null_mut()),
+        0
+    );
+    assert_eq!(unsafe { pthread::join(t, None) }, 0);
+    assert_eq!(CLEANUP_TRACE.load(Ordering::Acquire), 21);
+}

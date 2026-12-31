@@ -108,6 +108,27 @@ int steelc_pthread_spin_lock(steelc_pthread_spinlock_t *s);
 int steelc_pthread_spin_trylock(steelc_pthread_spinlock_t *s);
 int steelc_pthread_spin_unlock(steelc_pthread_spinlock_t *s);
 int steelc_pthread_spin_destroy(steelc_pthread_spinlock_t *s);
+int steelc_pthread_mutexattr_setrobust(steelc_pthread_mutexattr_t *attr, int robust);
+int steelc_pthread_mutexattr_setprotocol(steelc_pthread_mutexattr_t *attr, int protocol);
+int steelc_pthread_mutex_consistent(steelc_pthread_mutex_t *m);
+int steelc_pthread_rwlock_timedrdlock(steelc_pthread_rwlock_t *rw, const struct steelc_timespec *abs);
+int steelc_pthread_rwlock_timedwrlock(steelc_pthread_rwlock_t *rw, const struct steelc_timespec *abs);
+
+#define STEELC_PTHREAD_MUTEX_STALLED 0
+#define STEELC_PTHREAD_MUTEX_ROBUST 1
+#define STEELC_PTHREAD_PRIO_NONE 0
+#define STEELC_PTHREAD_PRIO_INHERIT 1
+
+/* Cleanup handlers: macro pair placing the node on the caller's stack
+ * (must nest as a brace pair, like musl/glibc). */
+struct _steelc_ptcb { void (*__f)(void *); void *__x; void *__next; };
+void _steelc_pthread_cleanup_push(struct _steelc_ptcb *cb, void (*f)(void *), void *arg);
+void _steelc_pthread_cleanup_pop(struct _steelc_ptcb *cb, int run);
+#define steelc_pthread_cleanup_push(f, arg) \
+    do { struct _steelc_ptcb __cb; _steelc_pthread_cleanup_push(&__cb, (f), (arg));
+#define steelc_pthread_cleanup_pop(run) \
+    _steelc_pthread_cleanup_pop(&__cb, (run)); } while (0);
+
 int steelc_pthread_cancel(steelc_pthread_t t);
 int steelc_pthread_setcancelstate(int state, int *old);
 void steelc_pthread_testcancel(void);

@@ -180,8 +180,23 @@ for correctness, only for distribution.
   signal tier, TODO phase D), and the ssp symbols (__stack_chk_guard
   seeded from the TCB canary draw at boot, __stack_chk_fail -> trap; the
   freestanding boot test now compiles with the default stack protector).
-  Still TODO phase C: static-PIE self-reloc, AT_SECURE decisions, vDSO
-  parse, RELRO seal, priority protocols, robust mutexes, timed rwlock,
-  cleanup handlers (take-charge headers), dlstart handoff for ld.
+  Completed since: robust mutexes (kernel robust-list protocol —
+  set_robust_list per thread, tid-valued futex word, EOWNERDEAD claim,
+  pthread_mutex_consistent, poison to ENOTRECOVERABLE; needs our TCB, so
+  foreign host-libc threads must not use them), PRIO_INHERIT mutexes via
+  FUTEX_LOCK_PI/UNLOCK_PI (pthread_mutexattr_setprotocol; PRIO_PROTECT
+  returns ENOTSUP, TODO), timed rwlock (timedrdlock/timedwrlock),
+  cleanup handlers (_steelc_pthread_cleanup_push/_pop + header macros;
+  run LIFO before TSD destructors on exit and cancellation), vDSO parse
+  (__vdso_clock_gettime via DT_HASH walk, syscall fallback; qemu-user
+  has no vDSO), static-PIE self-relocation (weak _DYNAMIC + __ehdr_start
+  from _start, R_*_RELATIVE applied before any global pointer is read;
+  the boot gate builds and runs both -static and -static-pie), RELRO
+  re-protection + mseal after bring-up, and the AT_SECURE checkpoint
+  (rt::secure(); no env knobs exist by design, SECURITY.md).
+  qemu-user caveat: set_robust_list is ENOSYS there, so robust-recovery
+  tests self-skip; the lock paths themselves still run everywhere.
+  Still TODO: PRIO_PROTECT ceilings, robust+PI/robust+recursive combos,
+  dlstart handoff for the dynamic linker (own milestone).
 - Per new arch: follow .claude/skills/add-architecture/SKILL.md — one Lanes
   impl, one sys arch module, one rt asm file, TLS row in the table above.

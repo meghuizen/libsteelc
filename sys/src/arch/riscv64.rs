@@ -40,6 +40,8 @@ pub mod nr {
     pub const WRITE: usize = 64;
     /// clock_gettime(2)
     pub const CLOCK_GETTIME: usize = 113;
+    /// set_robust_list(2)
+    pub const SET_ROBUST_LIST: usize = 99;
     /// futex(2)
     pub const FUTEX: usize = 98;
 }

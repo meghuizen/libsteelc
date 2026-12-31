@@ -207,34 +207,50 @@ fn dist(rest: &[String]) -> i32 {
         return code;
     }
     // Freestanding boot: no host libc at all — our _start, TCB, init
-    // arrays, allocator and exit path carry the whole program.
-    let boot = "target/steelc_boot";
-    let mut cc = Command::new("cc");
-    cc.args([
-        "-static",
-        "-nostdlib",
-        "tests/smoke/boot.c",
-        &format!("-I{inc_dir}"),
-        &lib,
-        "-o",
-        boot,
-    ]);
-    let code = run("cc boot (freestanding, -nostdlib)", cc);
-    if code != 0 {
-        return code;
-    }
-    eprintln!("== steelc_boot (run; expect exit 42)");
-    match Command::new(boot).status() {
-        Ok(s) if s.code() == Some(42) => 0,
-        Ok(s) => {
-            eprintln!("boot test: wrong status {s:?}");
-            1
+    // arrays, allocator and exit path carry the whole program. Built
+    // twice: static non-PIE, and static-PIE to exercise the self-reloc
+    // and RELRO-seal paths.
+    for (label, link_flag, boot) in [
+        (
+            "boot (freestanding, -nostdlib, -static)",
+            "-static",
+            "target/steelc_boot",
+        ),
+        (
+            "boot-pie (freestanding, -nostdlib, -static-pie)",
+            "-static-pie",
+            "target/steelc_boot_pie",
+        ),
+    ] {
+        let mut cc = Command::new("cc");
+        cc.args([
+            link_flag,
+            "-nostdlib",
+            "-fPIE",
+            "tests/smoke/boot.c",
+            &format!("-I{inc_dir}"),
+            &lib,
+            "-o",
+            boot,
+        ]);
+        let code = run(&format!("cc {label}"), cc);
+        if code != 0 {
+            return code;
         }
-        Err(e) => {
-            eprintln!("boot test: failed to start: {e}");
-            1
+        eprintln!("== {boot} (run; expect exit 42)");
+        match Command::new(boot).status() {
+            Ok(s) if s.code() == Some(42) => {}
+            Ok(s) => {
+                eprintln!("boot test: wrong status {s:?}");
+                return 1;
+            }
+            Err(e) => {
+                eprintln!("boot test: failed to start: {e}");
+                return 1;
+            }
         }
     }
+    0
 }
 
 /// The host target triple, from `rustc -vV`.
