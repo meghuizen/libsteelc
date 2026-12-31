@@ -903,6 +903,11 @@ fn smoke() -> i32 {
             return 1;
         }
     }
+    // Resolver smoke: getaddrinfo against a local DNS stub.
+    let code = smoke_resolver(&inc, &lib);
+    if code != 0 {
+        return code;
+    }
     eprintln!("== zlib self-test (test/example on our libc)");
     match Command::new(format!("{out}/example")).status() {
         Ok(s) if s.success() => {}
@@ -937,6 +942,97 @@ fn smoke() -> i32 {
     }
     eprintln!("(busybox smoke skipped: run scripts/fetch-busybox.sh to enable)");
     0
+}
+
+/// Resolver smoke: start the dnsstub helper (xtask/src/bin/dnsstub.rs)
+/// on a 127.0.0.1 high port, point the resolver at it via the steelc
+/// test extensions (STEELC_RESOLV_CONF + STEELC_DNS_PORT, documented
+/// in SECURITY.md) and run tests/smoke/dnslookup.c -nostdlib against
+/// the take-charge libc.a: numeric getaddrinfo/getnameinfo, a real
+/// A+AAAA lookup against the stub, the cached repeat, gethostbyname.
+fn smoke_resolver(inc: &str, lib: &str) -> i32 {
+    use std::io::{BufRead, BufReader};
+    let out = "target/dns-smoke";
+    std::fs::create_dir_all(out).expect("mkdir");
+    // Build the stub (plain host binary of the xtask package).
+    let mut c = Command::new("cargo");
+    c.args(["build", "-p", "xtask", "--bin", "dnsstub"]);
+    let code = run("dnsstub (build)", c);
+    if code != 0 {
+        return code;
+    }
+    // Build the -nostdlib smoke client against the dist artifacts.
+    let exe = format!("{out}/dnslookup");
+    let mut cc = Command::new("cc");
+    cc.args([
+        "-std=c99",
+        "-O1",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-nostdinc",
+        "-w",
+    ])
+    .arg(format!("-I{inc}"))
+    .args(["-static", "-nostdlib", "-fPIE", "tests/smoke/dnslookup.c"])
+    .arg(lib)
+    .args(["-o", &exe]);
+    let code = run("cc dnslookup (resolver smoke, -nostdlib)", cc);
+    if code != 0 {
+        return code;
+    }
+    // Start the stub and read the port it bound.
+    let mut stub = match Command::new("target/debug/dnsstub")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("smoke: dnsstub failed to start: {e}");
+            return 1;
+        }
+    };
+    let port = {
+        let so = stub.stdout.take().expect("stub stdout");
+        let mut line = String::new();
+        BufReader::new(so).read_line(&mut line).ok();
+        line.trim().to_string()
+    };
+    let cleanup = |stub: &mut std::process::Child| {
+        let _ = stub.kill();
+        let _ = stub.wait();
+    };
+    if port.parse::<u16>().is_err() {
+        eprintln!("smoke: dnsstub reported no port");
+        cleanup(&mut stub);
+        return 1;
+    }
+    let resolv = format!("{out}/resolv.conf");
+    if std::fs::write(
+        &resolv,
+        "nameserver 127.0.0.1\noptions timeout:2 attempts:2\n",
+    )
+    .is_err()
+    {
+        eprintln!("smoke: cannot write {resolv}");
+        cleanup(&mut stub);
+        return 1;
+    }
+    eprintln!("== dnslookup (getaddrinfo vs dnsstub :{port}; expect 42)");
+    let status = Command::new(&exe)
+        .env("STEELC_RESOLV_CONF", &resolv)
+        .env("STEELC_DNS_PORT", &port)
+        .status();
+    cleanup(&mut stub);
+    match status {
+        Ok(s) if s.code() == Some(42) => {
+            eprintln!("smoke: resolver ok (stub A/AAAA, cache, gethostbyname)");
+            0
+        }
+        s => {
+            eprintln!("smoke: dnslookup failed: {s:?}");
+            1
+        }
+    }
 }
 
 /// busybox smoke: build a minimal applet set (steelc.config) against

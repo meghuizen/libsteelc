@@ -17,6 +17,7 @@ mod errno;
 mod getopt;
 mod glob;
 mod math;
+mod netdb;
 pub(crate) mod posix;
 mod process;
 mod pthread;

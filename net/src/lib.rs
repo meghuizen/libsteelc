@@ -1,3 +1,4 @@
-//! Socket passthrough + resolver (query-ID and port randomization, TCP
-//! fallback, no NSS dlopen) + getaddrinfo. The DNS parser is a fuzz target.
+//! Socket passthrough. The resolver (query-ID/port/0x20 randomization,
+//! DNS cookies, TCP fallback, no NSS dlopen) and getaddrinfo live in
+//! the `steelc-dns` crate; its parsers are fuzz targets.
 #![no_std]
