@@ -86,8 +86,19 @@ regcomp, qsort vs musl/relibc (4x/20x), and the math kernels vs glibc.
 Clear algorithmic gaps (not SIMD): strcspn/strpbrk need the 256-bit
 bitset (glibc 155 vs our 1695), tolower's per-char cost, wcs* kernels
 are byte-at-a-time. Footer rows: musl stays the smallest footprint
-(452 KiB peak RSS); our 2.1 MiB is the arena price, worth revisiting
-once the allocator phase-B lands.
+(~460 KiB peak RSS). Attribution of our ~1.6 MiB (a static hello-world
+probe against libc.a, VmHWM + smaps): the peak is dominated by the
+static binary's own text/rodata residency (bench-steelc text is 735 KiB
+vs musl's 143 — every suite exercises most of it) plus the bench's
+working buffers, not by allocator retention. Allocator-side retention is
+now budget-bounded: the quarantine ring is byte-capped (256 KiB/shard —
+it could pin 2 MiB of 16 KiB-class slabs before) and the parked-huge
+cache is byte-capped (256 KiB/shard, was 4 x 256 KiB); the probe's
+end-state RSS after 64 B/4 KiB/16 KiB churn plus a 10k-block bulk cycle
+dropped 820 -> 768 KiB and no longer grows with large-class churn.
+Remaining levers are text diet / init-path page locality and lazy
+segment-metadata chaining (~56 KiB per segment touched at creation),
+noted for phase B.
 
 - **vs the Rust libcs**: steelc wins most string work (strchr 2.3-3.5x,
   strstr 1.5x, strlen-4096 5.5x vs relibc; memmove 3.5x and snprintf

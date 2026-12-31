@@ -29,6 +29,14 @@ use steelc_sys as sys;
 const SHARDS: usize = 64;
 /// Quarantine ring entries per shard (FIFO delay before slot reuse).
 const RING: usize = 128;
+/// Byte budget of a shard's quarantine: large-class slots evict older
+/// entries early so the ring never pins more than this much storage
+/// (RING * 16 KiB would be 2 MiB). Small classes never reach the cap, so
+/// their reuse delay stays the full RING entries (SECURITY.md).
+const RING_BYTES_MAX: usize = 256 * 1024;
+/// Byte budget of a shard's parked-huge cache: geometry hits stay cheap
+/// for one max-size region without retaining 4 of them (RSS bound).
+const HUGE_CACHE_BYTES: usize = segment::HUGE_CACHE_MAX;
 
 /// Hardening switches (SECURITY.md: on by default, perf mode opt-in).
 const HARDENED: bool = !cfg!(feature = "insecure-perf");
@@ -99,6 +107,10 @@ struct Heap {
     /// FIFO quarantine of freed slots (hardened mode).
     ring: [QEntry; RING],
     ring_pos: usize,
+    /// Bytes currently held by `ring` entries (RING_BYTES_MAX budget).
+    ring_bytes: usize,
+    /// Bytes currently parked in `huge_cache` (HUGE_CACHE_BYTES budget).
+    huge_cached_bytes: usize,
     /// Randomized-placement state; seeded from getrandom on first use.
     rng: u64,
     /// Release-event counter: unbinding is rate-limited to one slab per 64
@@ -130,6 +142,8 @@ const SHARD_INIT: Shard = Shard {
             slot: 0,
         }; RING],
         ring_pos: 0,
+        ring_bytes: 0,
+        huge_cached_bytes: 0,
         rng: 0,
         release_tick: 0,
     }),
@@ -208,6 +222,19 @@ fn after_release(heap: &mut Heap, slab: *mut SlabMeta, was_unlinked: bool) {
                 retire_segment(heap, (*slab).region());
             }
         }
+    }
+}
+
+/// Release one evicted quarantine entry back to its slab (lock held):
+/// byte accounting, quarantine release, bin/unbind bookkeeping.
+fn ring_release(heap: &mut Heap, evict: QEntry) {
+    // SAFETY: lock held; ring entries are live bound slabs of this shard.
+    unsafe {
+        let class = (*evict.slab).class.load(Ordering::Relaxed) as usize;
+        heap.ring_bytes -= class_to_size(class);
+        let was_unlinked = (*evict.slab).slots().summary == 0;
+        (*evict.slab).slots().quarantine_release(evict.slot);
+        after_release(heap, evict.slab, was_unlinked);
     }
 }
 
@@ -338,6 +365,8 @@ fn huge_get(size: usize, align: usize) -> *mut u8 {
                 unsafe { (*region).huge_usable == usable && (*region).huge_data_off == data_off };
             if hit {
                 *slot = core::ptr::null_mut();
+                // SAFETY: parked region's fields are stable.
+                heap.huge_cached_bytes -= unsafe { (*region).huge_map_len };
                 return region;
             }
         }
@@ -446,12 +475,18 @@ fn free_huge(region: *mut Region, p: *mut u8) {
     }
     segment::huge_park(region);
     // SAFETY: region header is live.
-    let too_big = unsafe { (*region).huge_map_len } > segment::HUGE_CACHE_MAX;
-    let parked = !too_big
+    let map_len = unsafe { (*region).huge_map_len };
+    // Parked regions keep their pages committed (that is the cache's
+    // point), so the per-shard byte budget is the RSS bound.
+    let parked = map_len <= segment::HUGE_CACHE_MAX
         && locked(my_shard(), |_, heap| {
+            if heap.huge_cached_bytes + map_len > HUGE_CACHE_BYTES {
+                return false;
+            }
             for slot in &mut heap.huge_cache {
                 if slot.is_null() {
                     *slot = region;
+                    heap.huge_cached_bytes += map_len;
                     return true;
                 }
             }
@@ -508,13 +543,29 @@ fn free_small(region: *mut Region, addr: usize) {
                     if size <= ZERO_MAX {
                         core::ptr::write_bytes(addr as *mut u8, 0, size);
                     }
+                    // Byte budget first (RING_BYTES_MAX): a large-class
+                    // insert evicts enough older entries that the ring
+                    // never pins more storage than the budget. Small
+                    // classes stay under it, keeping the full RING delay.
+                    let mut over = 0;
+                    while heap.ring_bytes + size > RING_BYTES_MAX && over < RING {
+                        over += 1;
+                        let evict = heap.ring[heap.ring_pos];
+                        heap.ring[heap.ring_pos] = QEntry {
+                            slab: core::ptr::null_mut(),
+                            slot: 0,
+                        };
+                        heap.ring_pos = (heap.ring_pos + 1) % RING;
+                        if !evict.slab.is_null() {
+                            ring_release(heap, evict);
+                        }
+                    }
                     let evict = heap.ring[heap.ring_pos];
                     heap.ring[heap.ring_pos] = QEntry { slab: meta, slot };
                     heap.ring_pos = (heap.ring_pos + 1) % RING;
+                    heap.ring_bytes += size;
                     if !evict.slab.is_null() {
-                        let was_unlinked = (*evict.slab).slots().summary == 0;
-                        (*evict.slab).slots().quarantine_release(evict.slot);
-                        after_release(heap, evict.slab, was_unlinked);
+                        ring_release(heap, evict);
                     }
                 } else {
                     let was_unlinked = slots.summary == 0;
