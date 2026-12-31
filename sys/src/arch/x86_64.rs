@@ -93,6 +93,34 @@ pub mod nr {
     pub const READLINKAT: usize = 267;
     /// sched_getaffinity(2)
     pub const SCHED_GETAFFINITY: usize = 204;
+    /// connect(2)
+    pub const CONNECT: usize = 42;
+    /// accept(2)
+    pub const ACCEPT: usize = 43;
+    /// accept4(2)
+    pub const ACCEPT4: usize = 288;
+    /// recvfrom(2)
+    pub const RECVFROM: usize = 45;
+    /// sendmsg(2)
+    pub const SENDMSG: usize = 46;
+    /// recvmsg(2)
+    pub const RECVMSG: usize = 47;
+    /// sendmmsg(2)
+    pub const SENDMMSG: usize = 307;
+    /// recvmmsg(2)
+    pub const RECVMMSG: usize = 299;
+    /// setsockopt(2)
+    pub const SETSOCKOPT: usize = 54;
+    /// getsockopt(2)
+    pub const GETSOCKOPT: usize = 55;
+    /// shutdown(2)
+    pub const SHUTDOWN: usize = 48;
+    /// getsockname(2)
+    pub const GETSOCKNAME: usize = 51;
+    /// getpeername(2)
+    pub const GETPEERNAME: usize = 52;
+    /// socketpair(2)
+    pub const SOCKETPAIR: usize = 53;
     /// set_tid_address(2)
     pub const SET_TID_ADDRESS: usize = 218;
     /// clone(2)

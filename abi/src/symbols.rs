@@ -236,6 +236,40 @@ pub const POSIX_FAMILY: &[&str] = &[
     "optarg",
 ];
 
+/// socket + inet family.
+pub const SOCKET_FAMILY: &[&str] = &[
+    "connect",
+    "accept",
+    "accept4",
+    "recv",
+    "recvfrom",
+    "send",
+    "sendmsg",
+    "recvmsg",
+    "sendmmsg",
+    "recvmmsg",
+    "setsockopt",
+    "getsockopt",
+    "shutdown",
+    "getsockname",
+    "getpeername",
+    "socketpair",
+    "sockatmark",
+    "htons",
+    "ntohs",
+    "htonl",
+    "ntohl",
+    "inet_pton",
+    "inet_ntop",
+    "inet_aton",
+    "inet_addr",
+    "inet_ntoa",
+    "inet_network",
+    "inet_makeaddr",
+    "inet_lnaof",
+    "inet_netof",
+];
+
 /// time.h family.
 pub const TIME_FAMILY: &[&str] = &[
     "time",

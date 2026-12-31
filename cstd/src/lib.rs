@@ -18,6 +18,7 @@ pub mod env;
 pub mod fnmatch;
 pub mod getopt;
 pub mod glob;
+pub mod inet;
 pub mod locale;
 pub mod mb;
 pub mod pwd;

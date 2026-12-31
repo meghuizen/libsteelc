@@ -864,6 +864,32 @@ fn smoke() -> i32 {
             return 1;
         }
     }
+    // TCP echo smoke first: sockets + inet text parsing -nostdlib.
+    let mut tcp = Command::new("cc");
+    tcp.args([
+        "-std=c99",
+        "-O1",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-nostdinc",
+        "-w",
+    ])
+    .arg(format!("-I{inc}"))
+    .args(["-static", "-nostdlib", "-fPIE", "tests/smoke/tcpecho.c"])
+    .arg(&lib)
+    .args(["-o", &format!("{out}/tcpecho")]);
+    if !matches!(tcp.status(), Ok(s) if s.success()) {
+        eprintln!("smoke: tcpecho build failed");
+        return 1;
+    }
+    eprintln!("== tcp echo (sockets + inet_pton/ntop on our libc; expect 42)");
+    match Command::new(format!("{out}/tcpecho")).status() {
+        Ok(s) if s.code() == Some(42) => {}
+        s => {
+            eprintln!("smoke: tcpecho failed: {s:?}");
+            return 1;
+        }
+    }
     eprintln!("== zlib self-test (test/example on our libc)");
     match Command::new(format!("{out}/example")).status() {
         Ok(s) if s.success() => {}

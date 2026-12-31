@@ -695,6 +695,211 @@ pub fn tgkill_self(sig: i32) -> isize {
     unsafe { arch::syscall3(arch::nr::TGKILL, pid as usize, tid as usize, sig as usize) }
 }
 
+/// connect(2).
+///
+/// # Safety
+/// `addr` valid for `len` bytes.
+pub unsafe fn connect(fd: i32, addr: *const u8, len: usize) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::CONNECT, fd as usize, addr as usize, len) }
+}
+
+/// accept4(2) (flags 0 == accept).
+///
+/// # Safety
+/// `addr`/`alen` NULL or valid (alen is in/out).
+pub unsafe fn accept4(fd: i32, addr: *mut u8, alen: *mut u32, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::ACCEPT4,
+            fd as usize,
+            addr as usize,
+            alen as usize,
+            flags as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// recvfrom(2).
+///
+/// # Safety
+/// `buf` valid for `len`; `addr`/`alen` NULL or valid.
+pub unsafe fn recvfrom(
+    fd: i32,
+    buf: *mut u8,
+    len: usize,
+    flags: i32,
+    addr: *mut u8,
+    alen: *mut u32,
+) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::RECVFROM,
+            fd as usize,
+            buf as usize,
+            len,
+            flags as usize,
+            addr as usize,
+            alen as usize,
+        )
+    }
+}
+
+/// sendmsg(2)/recvmsg(2)/sendmmsg(2)/recvmmsg(2): raw passthrough.
+///
+/// # Safety
+/// `msg` is a valid msghdr (mmsghdr array for the mm variants).
+pub unsafe fn sendmsg(fd: i32, msg: *const u8, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::SENDMSG, fd as usize, msg as usize, flags as usize) }
+}
+
+/// recvmsg(2).
+///
+/// # Safety
+/// As sendmsg.
+pub unsafe fn recvmsg(fd: i32, msg: *mut u8, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall3(arch::nr::RECVMSG, fd as usize, msg as usize, flags as usize) }
+}
+
+/// sendmmsg(2).
+///
+/// # Safety
+/// `msgs` valid for `n` mmsghdr entries.
+pub unsafe fn sendmmsg(fd: i32, msgs: *mut u8, n: u32, flags: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::SENDMMSG,
+            fd as usize,
+            msgs as usize,
+            n as usize,
+            flags as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// recvmmsg(2) (timeout NULL or a valid timespec).
+///
+/// # Safety
+/// `msgs` valid for `n` mmsghdr entries.
+pub unsafe fn recvmmsg(fd: i32, msgs: *mut u8, n: u32, flags: i32, timeout: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::RECVMMSG,
+            fd as usize,
+            msgs as usize,
+            n as usize,
+            flags as usize,
+            timeout as usize,
+            0,
+        )
+    }
+}
+
+/// setsockopt(2).
+///
+/// # Safety
+/// `val` valid for `len`.
+pub unsafe fn setsockopt(fd: i32, level: i32, opt: i32, val: *const u8, len: u32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::SETSOCKOPT,
+            fd as usize,
+            level as usize,
+            opt as usize,
+            val as usize,
+            len as usize,
+            0,
+        )
+    }
+}
+
+/// getsockopt(2).
+///
+/// # Safety
+/// `val`/`len` valid (len in/out).
+pub unsafe fn getsockopt(fd: i32, level: i32, opt: i32, val: *mut u8, len: *mut u32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::GETSOCKOPT,
+            fd as usize,
+            level as usize,
+            opt as usize,
+            val as usize,
+            len as usize,
+            0,
+        )
+    }
+}
+
+/// shutdown(2).
+pub fn shutdown(fd: i32, how: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall3(arch::nr::SHUTDOWN, fd as usize, how as usize, 0) }
+}
+
+/// getsockname(2).
+///
+/// # Safety
+/// `addr`/`alen` valid (alen in/out).
+pub unsafe fn getsockname(fd: i32, addr: *mut u8, alen: *mut u32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::GETSOCKNAME,
+            fd as usize,
+            addr as usize,
+            alen as usize,
+        )
+    }
+}
+
+/// getpeername(2).
+///
+/// # Safety
+/// As getsockname.
+pub unsafe fn getpeername(fd: i32, addr: *mut u8, alen: *mut u32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::GETPEERNAME,
+            fd as usize,
+            addr as usize,
+            alen as usize,
+        )
+    }
+}
+
+/// socketpair(2).
+///
+/// # Safety
+/// `fds` valid for two i32s.
+pub unsafe fn socketpair(domain: i32, ty: i32, proto: i32, fds: *mut i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::SOCKETPAIR,
+            domain as usize,
+            ty as usize,
+            proto as usize,
+            fds as usize,
+            0,
+            0,
+        )
+    }
+}
+
 /// getpid(2).
 pub fn getpid() -> isize {
     // SAFETY: no pointers.

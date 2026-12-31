@@ -68,3 +68,9 @@ name = "strstr_oracle"
 path = "fuzz_targets/strstr_oracle.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "inet_parse"
+path = "fuzz_targets/inet_parse.rs"
+test = false
+doc = false
