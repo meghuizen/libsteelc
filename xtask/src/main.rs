@@ -900,6 +900,7 @@ const LIBC_TEST_SUBSET: &[&str] = &[
     "search_insque",
     "search_lsearch",
     "time",
+    "strftime",
     // pthread core. No pthread_rwlock functional test exists upstream
     // (rwlock is covered by thread/tests/pthread.rs).
     "pthread_mutex",

@@ -1,9 +1,32 @@
-//! time.h ABI: time/gmtime/localtime/mktime/strftime. Calendar logic
-//! lives in cstd::time; the locale model is UTC-only (musl without
-//! /etc/localtime; TODO phase 2: TZ parsing).
+//! time.h ABI: time/gmtime/localtime/mktime/strftime/tzset. Calendar
+//! logic lives in cstd::time, time zones (TZif + POSIX TZ parsing, the
+//! seqlock zone cache) in cstd::tz; this layer only wires the TZ env
+//! value, AT_SECURE and errno, and keeps the tzname/timezone/daylight
+//! data symbols in sync after every zone-touching call (musl updates
+//! its globals inside do_tzset; same observable behavior).
 
 use core::ffi::{c_char, c_long};
 use steelc_cstd::time::{secs_to_tm, strftime as strftime_core, tm_to_secs, Tm};
+use steelc_cstd::tz;
+
+/// The current TZ environment value (NULL when unset).
+fn tz_env() -> *const c_char {
+    // SAFETY: literal is NUL-terminated; env_cell is the live environ.
+    unsafe { steelc_cstd::env::getenv(crate::stdlib::env_cell(), c"TZ".as_ptr()) }
+}
+
+/// Refresh the tzname/timezone/daylight data symbols from the active
+/// zone (call after any entry point that may have (re)loaded it).
+fn sync_tz_globals() {
+    let (n0, n1, tzv, dl) = tz::globals();
+    // SAFETY: plain stores into the ABI data symbols; concurrent reads
+    // from C are the same C-contract race musl has.
+    unsafe {
+        *core::ptr::addr_of_mut!(tzname) = [n0.cast(), n1.cast()];
+        *core::ptr::addr_of_mut!(timezone) = tzv as c_long;
+        *core::ptr::addr_of_mut!(daylight) = dl;
+    }
+}
 
 /// time(2) via CLOCK_REALTIME.
 ///
@@ -86,49 +109,80 @@ pub unsafe extern "C" fn steelc_gmtime(t: *const i64) -> *mut Tm {
     unsafe { steelc_gmtime_r(t, core::ptr::addr_of_mut!(STATIC_TM)) }
 }
 
-/// localtime_r(3): UTC (no tzdata).
+/// localtime_r(3): the active zone (TZ env > /etc/localtime > UTC).
 ///
 /// # Safety
 /// As gmtime_r.
 #[no_mangle]
 pub unsafe extern "C" fn steelc_localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm {
     // SAFETY: caller contract.
-    unsafe { steelc_gmtime_r(t, out) }
+    let secs = unsafe { *t };
+    // SAFETY: tz_env() is NULL or NUL-terminated.
+    match unsafe { tz::localtime(secs, tz_env(), steelc_rt::secure()) } {
+        Some(tm) => {
+            // SAFETY: out valid per contract.
+            unsafe { *out = tm };
+            sync_tz_globals();
+            out
+        }
+        None => {
+            steelc_rt::errno::set(75); // EOVERFLOW
+            core::ptr::null_mut()
+        }
+    }
 }
 
-/// localtime(3).
+/// localtime(3): static storage.
 ///
 /// # Safety
 /// As gmtime.
 #[no_mangle]
 pub unsafe extern "C" fn steelc_localtime(t: *const i64) -> *mut Tm {
-    // SAFETY: caller contract.
-    unsafe { steelc_gmtime(t) }
+    // SAFETY: single static, C contract accepts the race.
+    unsafe { steelc_localtime_r(t, core::ptr::addr_of_mut!(STATIC_TM)) }
 }
 
-/// mktime(3) == timegm in the UTC model. Normalizes `tm`.
+/// mktime(3): local wall time -> epoch, honoring the tm_isdst hint
+/// (musl mktime.c semantics for DST gaps/overlaps). Normalizes `tm`.
 ///
 /// # Safety
 /// `tm` valid.
 #[no_mangle]
 pub unsafe extern "C" fn steelc_mktime(tm: *mut Tm) -> i64 {
-    // SAFETY: caller contract.
-    let t = tm_to_secs(unsafe { &*tm });
-    if let Some(norm) = secs_to_tm(t) {
-        // SAFETY: caller contract.
-        unsafe { *tm = norm };
+    // SAFETY: caller contract; tz_env() NULL or NUL-terminated.
+    match unsafe { tz::mktime(&*tm, tz_env(), steelc_rt::secure()) } {
+        Some((t, norm)) => {
+            // SAFETY: caller contract.
+            unsafe { *tm = norm };
+            sync_tz_globals();
+            t
+        }
+        None => {
+            steelc_rt::errno::set(75); // EOVERFLOW
+            -1
+        }
     }
-    t
 }
 
-/// timegm(3).
+/// timegm(3): pure UTC (never consults the zone). Normalizes `tm`.
 ///
 /// # Safety
 /// `tm` valid.
 #[no_mangle]
 pub unsafe extern "C" fn steelc_timegm(tm: *mut Tm) -> i64 {
     // SAFETY: caller contract.
-    unsafe { steelc_mktime(tm) }
+    let t = tm_to_secs(unsafe { &*tm });
+    match secs_to_tm(t) {
+        Some(norm) => {
+            // SAFETY: caller contract.
+            unsafe { *tm = norm };
+            t
+        }
+        None => {
+            steelc_rt::errno::set(75); // EOVERFLOW
+            -1
+        }
+    }
 }
 
 /// strftime(3).
@@ -165,18 +219,24 @@ pub extern "C" fn steelc_clock() -> c_long {
     (ns / 1000) as c_long
 }
 
-/// tzname[2]: "UTC"/"UTC" in our UTC-only model.
+/// tzname[2]: std/DST names of the active zone ("UTC"/"UTC" until the
+/// first zone load).
 #[no_mangle]
 pub static mut tzname: [*const c_char; 2] = [UTC_NAME.as_ptr().cast(), UTC_NAME.as_ptr().cast()];
-/// timezone: seconds west of UTC (0).
+/// timezone: seconds west of UTC for standard time.
 #[no_mangle]
 pub static mut timezone: c_long = 0;
-/// daylight: DST flag (0).
+/// daylight: nonzero when the zone has DST rules.
 #[no_mangle]
 pub static mut daylight: core::ffi::c_int = 0;
 
 static UTC_NAME: &[u8; 4] = b"UTC\0";
 
-/// tzset(3): no-op in the UTC-only model (TODO phase 2: TZ parsing).
+/// tzset(3): (re)load the zone from TZ / /etc/localtime and publish
+/// tzname/timezone/daylight.
 #[no_mangle]
-pub extern "C" fn steelc_tzset() {}
+pub extern "C" fn steelc_tzset() {
+    // SAFETY: tz_env() is NULL or NUL-terminated.
+    unsafe { tz::tzset(tz_env(), steelc_rt::secure()) };
+    sync_tz_globals();
+}

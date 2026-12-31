@@ -30,6 +30,7 @@ pub mod random;
 pub mod search;
 pub mod sigstr;
 pub mod time;
+pub mod tz;
 pub(crate) mod wctables;
 pub mod wctype;
 pub mod wcwidth;
