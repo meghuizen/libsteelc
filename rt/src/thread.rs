@@ -108,6 +108,18 @@ pub fn exit_thread(retval: usize) -> ! {
     // SAFETY: TCB is live; the CAS decides who cleans up.
     let prev = unsafe { (*tcb).detach_state.swap(DT_EXITING, Ordering::AcqRel) };
     if prev == DT_DETACHED {
+        // Disarm CHILD_CLEARTID first: after the munmap below, the
+        // kernel's exit-time tid write would land in whatever mapping
+        // reuses this address — a concurrent spawn's fresh TCB, whose
+        // zeroed tid then releases its joiner early (use-after-reuse;
+        // musl redirects the address the same way).
+        sys::set_tid_address(0);
+        // And unregister rseq: the registered area lives in this TCB,
+        // and the kernel touches it on every return-to-user. With the
+        // mapping gone, a preemption between munmap and exit becomes a
+        // forced SIGSEGV (observed: SI_KERNEL, si_addr=NULL).
+        // SAFETY: same area/len as the registration at thread start.
+        unsafe { sys::rseq_unregister((*tcb).rseq.0.as_mut_ptr(), 32) };
         // SAFETY: our whole stack lies inside the mapping; unmapself exits
         // without touching the stack after the munmap.
         unsafe { arch::unmapself((*tcb).map_base, (*tcb).map_len) };

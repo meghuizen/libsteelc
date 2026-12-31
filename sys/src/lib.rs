@@ -311,6 +311,15 @@ pub fn prlimit64(resource: usize, new: Option<&[u64; 2]>, old: Option<&mut [u64;
 /// RLIMIT_NPROC: max processes for the real user id.
 pub const RLIMIT_NPROC: usize = 6;
 
+/// Replace (or with 0: disarm) the kernel's CHILD_CLEARTID address for
+/// the calling thread. A detached thread MUST disarm it before unmapping
+/// its own stack: the kernel's exit-time write would otherwise land in
+/// whatever mapping reuses that address.
+pub fn set_tid_address(addr: usize) -> isize {
+    // SAFETY: the kernel only stores the address; 0 disarms.
+    unsafe { arch::syscall3(arch::nr::SET_TID_ADDRESS, addr, 0, 0) }
+}
+
 /// exit_group(2): terminate every thread in the process.
 pub fn exit_group(code: i32) -> ! {
     // SAFETY: exit_group takes no pointers.
@@ -349,6 +358,28 @@ pub unsafe fn rseq_register(area: *mut u8, len: u32) -> isize {
             area as usize,
             len as usize,
             0,
+            RSEQ_SIG,
+            0,
+            0,
+        )
+    }
+}
+
+/// Unregister the thread's rseq area (RSEQ_FLAG_UNREGISTER). A thread
+/// that unmaps its own TCB MUST do this first: the kernel touches the
+/// registered area on every return-to-user, and a fault there is a
+/// forced SIGSEGV.
+///
+/// # Safety
+/// `area`/`len` must match the registration.
+pub unsafe fn rseq_unregister(area: *mut u8, len: u32) -> isize {
+    // SAFETY: caller passes the registered area.
+    unsafe {
+        arch::syscall6(
+            arch::nr::RSEQ,
+            area as usize,
+            len as usize,
+            1, // RSEQ_FLAG_UNREGISTER
             RSEQ_SIG,
             0,
             0,
