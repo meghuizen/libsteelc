@@ -150,6 +150,8 @@ alias! {
     timegm => steelc_timegm;
     strftime => steelc_strftime;
     clock => steelc_clock;
+    clock_gettime => steelc_clock_gettime;
+    nanosleep => steelc_nanosleep;
     tzset => steelc_tzset;
     getopt => steelc_getopt;
     getpwnam => steelc_getpwnam;
@@ -269,6 +271,9 @@ alias! {
     printf => steelc_printf;
     pthread_atfork => steelc_pthread_atfork;
     pthread_attr_destroy => steelc_pthread_attr_destroy;
+    pthread_attr_getdetachstate => steelc_pthread_attr_getdetachstate;
+    pthread_attr_getguardsize => steelc_pthread_attr_getguardsize;
+    pthread_attr_getstacksize => steelc_pthread_attr_getstacksize;
     pthread_attr_init => steelc_pthread_attr_init;
     pthread_attr_setdetachstate => steelc_pthread_attr_setdetachstate;
     pthread_attr_setguardsize => steelc_pthread_attr_setguardsize;
@@ -302,8 +307,10 @@ alias! {
     pthread_mutex_trylock => steelc_pthread_mutex_trylock;
     pthread_mutex_unlock => steelc_pthread_mutex_unlock;
     pthread_mutexattr_destroy => steelc_pthread_mutexattr_destroy;
+    pthread_mutexattr_gettype => steelc_pthread_mutexattr_gettype;
     pthread_mutexattr_init => steelc_pthread_mutexattr_init;
     pthread_mutexattr_setprotocol => steelc_pthread_mutexattr_setprotocol;
+    pthread_mutexattr_setpshared => steelc_pthread_mutexattr_setpshared;
     pthread_mutexattr_setrobust => steelc_pthread_mutexattr_setrobust;
     pthread_mutexattr_settype => steelc_pthread_mutexattr_settype;
     pthread_once => steelc_pthread_once;
@@ -335,6 +342,13 @@ alias! {
     regfree => steelc_regfree;
     rewind => steelc_rewind;
     scanf => steelc_scanf;
+    sem_destroy => steelc_sem_destroy;
+    sem_getvalue => steelc_sem_getvalue;
+    sem_init => steelc_sem_init;
+    sem_post => steelc_sem_post;
+    sem_timedwait => steelc_sem_timedwait;
+    sem_trywait => steelc_sem_trywait;
+    sem_wait => steelc_sem_wait;
     setbuf => steelc_setbuf;
     setvbuf => steelc_setvbuf;
     snprintf => steelc_snprintf;

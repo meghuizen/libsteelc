@@ -247,6 +247,8 @@ pub const TIME_FAMILY: &[&str] = &[
     "timegm",
     "strftime",
     "clock",
+    "clock_gettime",
+    "nanosleep",
     "tzset",
     "tzname",
     "timezone",
@@ -321,6 +323,8 @@ pub const PTHREAD_FAMILY: &[&str] = &[
     "pthread_mutexattr_init",
     "pthread_mutexattr_destroy",
     "pthread_mutexattr_settype",
+    "pthread_mutexattr_gettype",
+    "pthread_mutexattr_setpshared",
     "pthread_mutexattr_setrobust",
     "pthread_mutexattr_setprotocol",
     "pthread_cond_init",
@@ -352,11 +356,25 @@ pub const PTHREAD_FAMILY: &[&str] = &[
     "pthread_attr_init",
     "pthread_attr_destroy",
     "pthread_attr_setdetachstate",
+    "pthread_attr_getdetachstate",
     "pthread_attr_setstacksize",
+    "pthread_attr_getstacksize",
     "pthread_attr_setguardsize",
+    "pthread_attr_getguardsize",
     "pthread_cancel",
     "pthread_setcancelstate",
     "pthread_testcancel",
     "_pthread_cleanup_push",
     "_pthread_cleanup_pop",
+];
+
+/// POSIX unnamed semaphores (sem_open/close/unlink: TODO phase 2).
+pub const SEM_FAMILY: &[&str] = &[
+    "sem_init",
+    "sem_destroy",
+    "sem_post",
+    "sem_wait",
+    "sem_trywait",
+    "sem_timedwait",
+    "sem_getvalue",
 ];

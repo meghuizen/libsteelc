@@ -718,6 +718,14 @@ const LIBC_TEST_SUBSET: &[&str] = &[
     "random",
     "fnmatch",
     "time",
+    // pthread core. No pthread_rwlock functional test exists upstream
+    // (rwlock is covered by thread/tests/pthread.rs); pthread_robust and
+    // pthread_mutex_pi need robust+PI combos and PI type semantics
+    // (TODO phase 2).
+    "pthread_mutex",
+    "pthread_cond",
+    "pthread_tsd",
+    "sem_init",
 ];
 
 /// Build and run the libc-test subset against dist/<host>/lib/libc.a and

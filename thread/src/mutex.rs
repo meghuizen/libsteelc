@@ -35,6 +35,9 @@ pub const RECURSIVE: u32 = 1;
 pub const ERRORCHECK: u32 = 2;
 /// Robust flag in the init word (our mutexattr encoding, bit 4).
 pub const ROBUST: u32 = 1 << 4;
+/// Process-shared flag in the init word (bit 5): futex ops drop
+/// FUTEX_PRIVATE_FLAG so waiters in other processes are reached.
+pub const PSHARED: u32 = 1 << 5;
 /// Priority-inheritance flag in the init word (bit 8).
 pub const PRIO_INHERIT: u32 = 1 << 8;
 /// Runtime flag: EOWNERDEAD handed out, consistent() not yet called.
@@ -75,10 +78,14 @@ const SPINS: u32 = 40;
 
 impl Mutex {
     /// pthread_mutex_init with our mutexattr word (type + flags). EINVAL
-    /// for unsupported combinations.
+    /// for an unknown type, unknown flag bits or an unsupported
+    /// combination.
     pub fn init(&mut self, typ: u32) -> i32 {
+        if typ & 3 > ERRORCHECK || typ & !(3 | ROBUST | PSHARED | PRIO_INHERIT) != 0 {
+            return crate::EINVAL;
+        }
         if typ & ROBUST != 0 && (typ & 3 == RECURSIVE || typ & PRIO_INHERIT != 0) {
-            return crate::EINVAL; // TODO: robust+recursive, robust+PI
+            return crate::EINVAL; // TODO phase 2: robust+recursive, robust+PI
         }
         self.state = AtomicU32::new(0);
         self.typ = AtomicU32::new(typ);
@@ -92,6 +99,41 @@ impl Mutex {
     /// The type word (flag mutations are owner-serialized).
     fn typw(&self) -> u32 {
         self.typ.load(Ordering::Relaxed)
+    }
+
+    /// PTHREAD_PROCESS_SHARED: futex ops must reach other processes.
+    fn shared(&self) -> bool {
+        self.typw() & PSHARED != 0
+    }
+
+    /// Sleep on the state word (private or shared futex per the attr).
+    /// Returns true when the deadline passed.
+    fn park(&self, expected: u32, deadline: Option<i64>) -> bool {
+        match (deadline, self.shared()) {
+            (None, false) => {
+                sys::futex_wait(&self.state, expected);
+                false
+            }
+            (None, true) => {
+                sys::futex_wait_shared(&self.state, expected);
+                false
+            }
+            (Some(abs_ns), false) => {
+                sys::futex_wait_abstime(&self.state, expected, abs_ns, true) == -110
+            }
+            (Some(abs_ns), true) => {
+                sys::futex_wait_abstime_shared(&self.state, expected, abs_ns, true) == -110
+            }
+        }
+    }
+
+    /// Wake up to `n` sleepers on the state word (private or shared).
+    fn wake(&self, n: u32) {
+        if self.shared() {
+            sys::futex_wake_shared(&self.state, n);
+        } else {
+            sys::futex_wake(&self.state, n);
+        }
     }
 
     fn acquire_slow(&self, deadline: Option<i64>) -> i32 {
@@ -108,15 +150,8 @@ impl Mutex {
         }
         // Park: advertise a waiter, sleep while the word stays 2.
         while self.state.swap(2, Ordering::Acquire) != 0 {
-            match deadline {
-                None => {
-                    sys::futex_wait(&self.state, 2);
-                }
-                Some(abs_ns) => {
-                    if sys::futex_wait_abstime(&self.state, 2, abs_ns, true) == -110 {
-                        return ETIMEDOUT;
-                    }
-                }
+            if self.park(2, deadline) {
+                return ETIMEDOUT;
             }
         }
         0
@@ -179,7 +214,7 @@ impl Mutex {
     /// the WAITERS state so a later unlock keeps waking requeued sleepers.
     pub fn lock_contended(&self) {
         while self.state.swap(2, Ordering::Acquire) != 0 {
-            sys::futex_wait(&self.state, 2);
+            self.park(2, None);
         }
         if self.typw() != NORMAL {
             self.owner.store(sys::gettid(), Ordering::Relaxed);
@@ -207,7 +242,7 @@ impl Mutex {
             {
                 return 0;
             }
-            return match sys::futex_trylock_pi(&self.state) {
+            return match sys::futex_trylock_pi(&self.state, self.shared()) {
                 0 => 0,
                 _ => crate::EBUSY,
             };
@@ -258,7 +293,7 @@ impl Mutex {
                 .compare_exchange(tid, 0, Ordering::Release, Ordering::Relaxed)
                 .is_err()
             {
-                sys::futex_unlock_pi(&self.state);
+                sys::futex_unlock_pi(&self.state, self.shared());
             }
             return 0;
         }
@@ -276,7 +311,7 @@ impl Mutex {
             self.owner.store(0, Ordering::Relaxed);
         }
         if self.state.swap(0, Ordering::Release) == 2 {
-            sys::futex_wake(&self.state, 1);
+            self.wake(1);
         }
         0
     }
@@ -316,7 +351,7 @@ impl Mutex {
         {
             return 0;
         }
-        match sys::futex_lock_pi(&self.state, deadline) {
+        match sys::futex_lock_pi(&self.state, deadline, self.shared()) {
             0 => 0,
             -110 => ETIMEDOUT,
             -35 => crate::EDEADLK,
@@ -360,7 +395,7 @@ impl Mutex {
             if try_only {
                 break crate::EBUSY;
             }
-            if self
+            if (self
                 .state
                 .compare_exchange(
                     v,
@@ -369,21 +404,10 @@ impl Mutex {
                     Ordering::Relaxed,
                 )
                 .is_ok()
-                || v & sys::futex::WAITERS != 0
+                || v & sys::futex::WAITERS != 0)
+                && self.park(v | sys::futex::WAITERS, deadline)
             {
-                let timed_out = match deadline {
-                    None => {
-                        sys::futex_wait(&self.state, v | sys::futex::WAITERS);
-                        false
-                    }
-                    Some(abs_ns) => {
-                        sys::futex_wait_abstime(&self.state, v | sys::futex::WAITERS, abs_ns, true)
-                            == -110
-                    }
-                };
-                if timed_out {
-                    break ETIMEDOUT;
-                }
+                break ETIMEDOUT;
             }
         };
         // SAFETY: as above.
@@ -412,7 +436,7 @@ impl Mutex {
         // SAFETY: as above.
         unsafe { (*head)[2] = 0 };
         if old & sys::futex::WAITERS != 0 || poisoned {
-            sys::futex_wake(&self.state, if poisoned { u32::MAX } else { 1 });
+            self.wake(if poisoned { u32::MAX } else { 1 });
         }
         0
     }

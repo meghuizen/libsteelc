@@ -20,6 +20,26 @@ pub unsafe extern "C" fn steelc_time(t: *mut i64) -> i64 {
     sec
 }
 
+/// clock_gettime(3): thin syscall delegation.
+///
+/// # Safety
+/// `ts` points at timespec storage.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_clock_gettime(clock: i32, ts: *mut u8) -> i32 {
+    // SAFETY: caller contract.
+    crate::errno::set_errno_neg(unsafe { steelc_sys::clock_gettime(clock as usize, ts) }) as i32
+}
+
+/// nanosleep(2): thin syscall delegation (kernel fills `rem` on EINTR).
+///
+/// # Safety
+/// `req` is a valid timespec; `rem` is null or timespec storage.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_nanosleep(req: *const u8, rem: *mut u8) -> i32 {
+    // SAFETY: caller contract.
+    crate::errno::set_errno_neg(unsafe { steelc_sys::nanosleep_ts(req, rem) }) as i32
+}
+
 /// Static tm for gmtime/localtime (per musl: one shared object).
 static mut STATIC_TM: Tm = Tm {
     tm_sec: 0,
