@@ -90,13 +90,19 @@ pub fn fork() -> isize {
     // POSIX ordering: prepare handlers LIFO, before any internal locks.
     run_atfork(0, true);
     steelc_alloc::fork_prepare();
+    // Serialize against posix_spawn's CLOEXEC-pipe window: a fork right
+    // between its pipe2 and clone would inherit the pipe ends without
+    // ever exec'ing them away (rt::process::SPAWN_LOCK docs).
+    crate::process::spawn_lock();
     let pid = sys::fork_raw();
     if pid == 0 {
+        crate::process::spawn_lock_reset();
         steelc_alloc::fork_child();
         // Fresh process: its own failure history starts clean.
         CONSEC_FAILS.store(0, Ordering::Relaxed);
         run_atfork(2, false);
     } else {
+        crate::process::spawn_unlock();
         steelc_alloc::fork_parent();
         run_atfork(1, false);
     }

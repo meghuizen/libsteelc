@@ -156,6 +156,48 @@ pub mod nr {
     pub const LSEEK: usize = 62;
     /// futex(2)
     pub const FUTEX: usize = 98;
+    /// kill(2)
+    pub const KILL: usize = 129;
+    /// uname(2)
+    pub const UNAME: usize = 160;
+    /// setpgid(2)
+    pub const SETPGID: usize = 154;
+    /// getpgid(2)
+    pub const GETPGID: usize = 155;
+    /// setsid(2)
+    pub const SETSID: usize = 157;
+    /// getsid(2)
+    pub const GETSID: usize = 156;
+    /// getgroups(2)
+    pub const GETGROUPS: usize = 158;
+    /// setgroups(2)
+    pub const SETGROUPS: usize = 159;
+    /// rt_sigpending(2)
+    pub const RT_SIGPENDING: usize = 136;
+    /// rt_sigtimedwait(2)
+    pub const RT_SIGTIMEDWAIT: usize = 137;
+    /// rt_sigqueueinfo(2)
+    pub const RT_SIGQUEUEINFO: usize = 138;
+    /// sigaltstack(2)
+    pub const SIGALTSTACK: usize = 132;
+    /// getitimer(2)
+    pub const GETITIMER: usize = 102;
+    /// setitimer(2)
+    pub const SETITIMER: usize = 103;
+    /// getpriority(2)
+    pub const GETPRIORITY: usize = 141;
+    /// setpriority(2)
+    pub const SETPRIORITY: usize = 140;
+    /// getrusage(2)
+    pub const GETRUSAGE: usize = 165;
+    /// waitid(2)
+    pub const WAITID: usize = 95;
+    /// execveat(2)
+    pub const EXECVEAT: usize = 281;
+    /// dup(2)
+    pub const DUP: usize = 23;
+    /// clock_nanosleep(2)
+    pub const CLOCK_NANOSLEEP: usize = 115;
 }
 
 /// Set the thread pointer (`tp`/x4) for the CURRENT thread. Returns 0

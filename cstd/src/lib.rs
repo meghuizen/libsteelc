@@ -15,6 +15,7 @@
 
 pub mod ctype;
 pub mod env;
+pub mod exec;
 pub mod fnmatch;
 pub mod getopt;
 pub mod glob;
