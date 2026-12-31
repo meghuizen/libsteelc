@@ -3,11 +3,13 @@
 //! abort, randomization, quarantine; zero-on-free for small classes).
 //! Design: docs/alloc-design.md.
 //!
-//! Invariant relied on throughout (hardened mode): **free memory is zero**
-//! — fresh mappings come zeroed from the kernel, zero-on-free keeps slots
-//! zeroed, decommit (MADV_DONTNEED) re-zeroes, huge regions are unmapped
-//! whole. `calloc` is therefore overflow-check + `malloc`. Under the
-//! `insecure-perf` opt-in (SECURITY.md) calloc zeroes at allocation.
+//! Invariant (hardened mode): free memory of classes up to ZERO_MAX is
+//! zero — zero-on-free keeps those slots zeroed; fresh mappings and
+//! decommit (MADV_DONTNEED) re-zero everything. `calloc` up to ZERO_MAX is
+//! therefore just an overflow-checked `malloc`; above it (larger classes
+//! skip zero-on-free, parked huge regions keep their pages) calloc zeroes
+//! at allocation, as it does everywhere under the `insecure-perf` opt-in
+//! (SECURITY.md).
 //!
 //! Stage 3: alignment family, quarantine, randomized placement, slab
 //! decommit + per-shard segment cache, sealed pagemap tables. TODO rt
@@ -20,7 +22,7 @@ mod heap;
 mod pagemap;
 mod segment;
 
-pub use classes::{MIN_ALIGN, SMALL_MAX};
+pub use classes::{MIN_ALIGN, SMALL_MAX, ZERO_MAX};
 
 /// C `malloc`: 16-aligned, zero-initialized by the free-memory invariant;
 /// null on OOM. `malloc(0)` returns a unique pointer (musl behavior).
@@ -42,7 +44,11 @@ pub fn calloc(n: usize, size: usize) -> *mut u8 {
         return core::ptr::null_mut(); // TODO rt: errno = ENOMEM
     };
     let p = heap::alloc(total);
-    if cfg!(feature = "insecure-perf") && !p.is_null() {
+    // Classes above ZERO_MAX skip zero-on-free, recycled huge regions keep
+    // their pages, and insecure-perf skips zeroing everywhere: zero here
+    // in all those cases.
+    let maybe_stale = total > ZERO_MAX || cfg!(feature = "insecure-perf");
+    if maybe_stale && !p.is_null() {
         // SAFETY: fresh allocation of at least `total` bytes.
         unsafe { core::ptr::write_bytes(p, 0, total) };
     }

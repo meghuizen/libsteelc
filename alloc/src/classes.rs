@@ -7,6 +7,10 @@ pub const MIN_ALIGN: usize = 16;
 /// Largest size served from a slab; above this the huge (dedicated-mmap)
 /// path takes over.
 pub const SMALL_MAX: usize = 16 * 1024;
+/// Zero-on-free applies to classes up to this size (SECURITY.md: small
+/// classes by default; full zeroing is the opt-out story, larger classes
+/// are zeroed by calloc at allocation instead).
+pub const ZERO_MAX: usize = 1024;
 /// Number of size classes.
 pub const NUM_CLASSES: usize = 64;
 

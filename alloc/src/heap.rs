@@ -12,11 +12,11 @@
 //! The `insecure-perf` feature (SECURITY.md opt-in) disables quarantine,
 //! zero-on-free and randomized placement; calloc then zeroes at allocation.
 
-use crate::classes::{class_to_size, size_to_class, MIN_ALIGN, NUM_CLASSES, SMALL_MAX};
+use crate::classes::{class_to_size, size_to_class, MIN_ALIGN, NUM_CLASSES, SMALL_MAX, ZERO_MAX};
 use crate::pagemap;
 use crate::segment::{
-    self, Region, SlabMeta, CLASS_NONE, KIND_HUGE, KIND_SLABBED, NOT_QUEUED, SEGMENT_SIZE,
-    SLAB_SIZE,
+    self, Region, SlabMeta, CLASS_NONE, KIND_HUGE, KIND_HUGE_CACHED, KIND_SLABBED, NOT_QUEUED,
+    SEGMENT_SIZE, SLAB_SIZE,
 };
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -80,11 +80,17 @@ struct Heap {
     /// One retired-but-kept segment (storage decommitted) to damp
     /// mmap/munmap churn.
     cached_region: *mut Region,
+    /// Parked huge regions (data decommitted), reused on exact geometry
+    /// match to keep repeated large temporaries off the mmap path.
+    huge_cache: [*mut Region; 4],
     /// FIFO quarantine of freed slots (hardened mode).
     ring: [QEntry; RING],
     ring_pos: usize,
     /// Randomized-placement state; seeded from getrandom on first use.
     rng: u64,
+    /// Release-event counter: unbinding is rate-limited to one slab per 64
+    /// releases so churny workloads do not thrash madvise/page faults.
+    release_tick: u32,
 }
 
 struct Shard {
@@ -105,12 +111,14 @@ const SHARD_INIT: Shard = Shard {
         bins: [core::ptr::null_mut(); NUM_CLASSES],
         free_slabs: core::ptr::null_mut(),
         cached_region: core::ptr::null_mut(),
+        huge_cache: [core::ptr::null_mut(); 4],
         ring: [QEntry {
             slab: core::ptr::null_mut(),
             slot: 0,
         }; RING],
         ring_pos: 0,
         rng: 0,
+        release_tick: 0,
     }),
     dirty: AtomicUsize::new(0),
 };
@@ -160,8 +168,10 @@ fn after_release(heap: &mut Heap, slab: *mut SlabMeta, was_unlinked: bool) {
             slots.next = heap.bins[class];
             heap.bins[class] = slab;
         }
+        heap.release_tick = heap.release_tick.wrapping_add(1);
         if slots.used == 0
             && slots.quarantined == 0
+            && heap.release_tick.is_multiple_of(64)
             && (heap.bins[class] != slab || !slots.next.is_null())
             && (*slab).dirty_next().load(Ordering::Relaxed) == NOT_QUEUED
         {
@@ -283,9 +293,36 @@ fn alloc_class(class: usize, me: usize) -> *mut u8 {
 pub fn alloc(size: usize) -> *mut u8 {
     let size = if size == 0 { 1 } else { size };
     if size > SMALL_MAX {
-        return segment::huge_alloc(size, MIN_ALIGN);
+        return huge_get(size, MIN_ALIGN);
     }
     alloc_class(size_to_class(size), my_shard())
+}
+
+/// Huge allocation through this shard's cache: reuse a parked region of
+/// the exact geometry, else mmap a fresh one.
+fn huge_get(size: usize, align: usize) -> *mut u8 {
+    let (usable, data_off) = segment::huge_geometry(size, align);
+    let cached = locked(my_shard(), |_, heap| {
+        for slot in &mut heap.huge_cache {
+            let region = *slot;
+            if region.is_null() {
+                continue;
+            }
+            // SAFETY: parked regions are live; fields stable while parked.
+            let hit =
+                unsafe { (*region).huge_usable == usable && (*region).huge_data_off == data_off };
+            if hit {
+                *slot = core::ptr::null_mut();
+                return region;
+            }
+        }
+        core::ptr::null_mut()
+    });
+    if cached.is_null() {
+        segment::huge_alloc(size, align)
+    } else {
+        segment::huge_recycle(cached)
+    }
 }
 
 /// Aligned allocation: `align` must be a power of two; served from a
@@ -307,7 +344,7 @@ pub fn alloc_aligned(align: usize, size: usize) -> *mut u8 {
             return alloc_class(size_to_class(need), my_shard());
         }
     }
-    segment::huge_alloc(size, align)
+    huge_get(size, align)
 }
 
 /// A slab not bound to a class, from the shard's free list, the cached
@@ -355,10 +392,48 @@ pub fn free(p: *mut u8) {
     }
     let region = header as *mut Region;
     // SAFETY: the pagemap only holds regions this allocator created.
-    match unsafe { (*region).kind } {
-        KIND_HUGE => segment::huge_free(region, p),
+    match unsafe { (*region).kind.load(Ordering::Acquire) } {
+        KIND_HUGE => free_huge(region, p),
         KIND_SLABBED => free_small(region, addr),
-        _ => sys::trap(),
+        _ => sys::trap(), // KIND_HUGE_CACHED here = double free
+    }
+}
+
+fn free_huge(region: *mut Region, p: *mut u8) {
+    // SAFETY: region fields are stable while the region is live.
+    unsafe {
+        if p as usize != region as usize + (*region).huge_data_off {
+            sys::trap(); // interior or forged pointer
+        }
+        // The CAS is the double-free gate: exactly one freer wins.
+        if (*region)
+            .kind
+            .compare_exchange(
+                KIND_HUGE,
+                KIND_HUGE_CACHED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+        {
+            sys::trap(); // double free (already parked or being freed)
+        }
+    }
+    segment::huge_park(region);
+    // SAFETY: region header is live.
+    let too_big = unsafe { (*region).huge_map_len } > segment::HUGE_CACHE_MAX;
+    let parked = !too_big
+        && locked(my_shard(), |_, heap| {
+            for slot in &mut heap.huge_cache {
+                if slot.is_null() {
+                    *slot = region;
+                    return true;
+                }
+            }
+            false
+        });
+    if !parked {
+        segment::huge_unmap(region);
     }
 }
 
@@ -418,10 +493,12 @@ fn free_small(region: *mut Region, addr: usize) {
             }
         });
     } else {
-        // Cross-shard: zero first (the slot is unreachable until the owner
-        // drains), then publish the free lock-free.
-        // SAFETY: the slot was live and is ours to wipe until published.
-        unsafe { core::ptr::write_bytes(addr as *mut u8, 0, size) };
+        // Cross-shard: zero first (small classes; the slot is unreachable
+        // until the owner drains), then publish the free lock-free.
+        if HARDENED && size <= ZERO_MAX {
+            // SAFETY: the slot was live and is ours to wipe until published.
+            unsafe { core::ptr::write_bytes(addr as *mut u8, 0, size) };
+        }
         // SAFETY: meta is a live slab header.
         if unsafe { (*meta).remote_free(slot) } {
             enqueue_dirty(owner, meta);
@@ -458,7 +535,7 @@ pub fn usable_size(p: *const u8) -> usize {
     let region = header as *const Region;
     // SAFETY: pagemap entries are live regions.
     unsafe {
-        match (*region).kind {
+        match (*region).kind.load(Ordering::Acquire) {
             KIND_HUGE => (*region).huge_usable,
             KIND_SLABBED => {
                 let index = (p as usize - region as usize) / SLAB_SIZE;

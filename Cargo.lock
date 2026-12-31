@@ -30,6 +30,14 @@ name = "steelc-ld"
 version = "0.0.1"
 
 [[package]]
+name = "steelc-mallocbench"
+version = "0.0.1"
+dependencies = [
+ "steelc-alloc",
+ "steelc-sys",
+]
+
+[[package]]
 name = "steelc-math"
 version = "0.0.1"
 

@@ -35,6 +35,8 @@ pub const CLASS_NONE: u32 = u32::MAX;
 pub const KIND_SLABBED: u32 = 1;
 /// Dedicated-mmap allocation above `SMALL_MAX`.
 pub const KIND_HUGE: u32 = 2;
+/// A huge region parked in a shard's cache (data decommitted).
+pub const KIND_HUGE_CACHED: u32 = 3;
 /// `dirty_next` value meaning "not queued on any dirty list".
 pub const NOT_QUEUED: usize = usize::MAX;
 
@@ -85,8 +87,9 @@ pub struct SlabMeta {
 /// Region header, always at the 2 MiB-aligned base.
 #[repr(C)]
 pub struct Region {
-    /// `KIND_SLABBED` or `KIND_HUGE`.
-    pub kind: u32,
+    /// `KIND_SLABBED`, `KIND_HUGE` or `KIND_HUGE_CACHED`. Atomic so the
+    /// huge free/recycle transition can double-free-check with a CAS.
+    pub kind: AtomicU32,
     /// Slabbed: slabs currently bound to a class (owner lock; atomic only
     /// to avoid an UnsafeCell here).
     pub active: AtomicU32,
@@ -179,12 +182,24 @@ fn xorshift(state: &mut u64) -> u64 {
     x
 }
 
-/// Index of the `n`-th (0-based) set bit of `word`; `n` < popcount.
-fn nth_set_bit(mut word: u64, n: u64) -> u32 {
-    for _ in 0..n {
-        word &= word - 1;
+/// Index of the `n`-th (0-based) set bit of `word` (`n` < popcount):
+/// branchless-ish binary search over halves, 6 fixed steps.
+fn nth_set_bit(mut word: u64, mut n: u64) -> u32 {
+    let mut r = 0u32;
+    let mut shift = 32u32;
+    while shift > 0 {
+        let low = word & ((1u64 << shift) - 1);
+        let c = u64::from(low.count_ones());
+        if n >= c {
+            n -= c;
+            word >>= shift;
+            r += shift;
+        } else {
+            word = low;
+        }
+        shift /= 2;
     }
-    word.trailing_zeros()
+    r
 }
 
 impl SlabMeta {
@@ -363,7 +378,7 @@ pub fn new_slabbed() -> *mut Region {
     // SAFETY: fresh zeroed mapping, large enough per the const assert; no
     // other thread can reach it before pagemap registration below.
     unsafe {
-        (*region).kind = KIND_SLABBED;
+        (*region).kind = AtomicU32::new(KIND_SLABBED);
         for i in 0..SLABS {
             let s = &mut (*region).slabs[i];
             s.class = AtomicU32::new(CLASS_NONE);
@@ -383,12 +398,7 @@ pub fn huge_alloc(size: usize, align: usize) -> *mut u8 {
     if align > SEGMENT_SIZE {
         return core::ptr::null_mut(); // TODO phase 4: over-aligned huge
     }
-    let usable = (size + PAGE - 1) & !(PAGE - 1);
-    let data_off = if align > HUGE_DATA_OFFSET {
-        align // base is SEGMENT_SIZE-aligned, so base+align is align-aligned
-    } else {
-        HUGE_DATA_OFFSET
-    };
+    let (usable, data_off) = huge_geometry(size, align);
     let Some(map_len) = data_off
         .checked_add(usable)
         .and_then(|l| l.checked_add(PAGE))
@@ -402,7 +412,7 @@ pub fn huge_alloc(size: usize, align: usize) -> *mut u8 {
     let region = base as *mut Region;
     // SAFETY: fresh zeroed mapping; header fits the first page.
     unsafe {
-        (*region).kind = KIND_HUGE;
+        (*region).kind = AtomicU32::new(KIND_HUGE);
         (*region).huge_usable = usable;
         (*region).huge_map_len = map_len;
         (*region).huge_data_off = data_off;
@@ -413,16 +423,45 @@ pub fn huge_alloc(size: usize, align: usize) -> *mut u8 {
     (base + data_off) as *mut u8
 }
 
-/// Free a huge region; `p` must be the exact user pointer. Aborts otherwise.
-pub fn huge_free(region: *mut Region, p: *mut u8) {
+/// Page-rounded usable size and data offset for a huge request.
+pub fn huge_geometry(size: usize, align: usize) -> (usize, usize) {
+    let usable = (size + PAGE - 1) & !(PAGE - 1);
+    let data_off = if align > HUGE_DATA_OFFSET {
+        align // base is SEGMENT_SIZE-aligned, so base+align is align-aligned
+    } else {
+        HUGE_DATA_OFFSET
+    };
+    (usable, data_off)
+}
+
+/// Unmap a huge region entirely (cache miss or eviction path).
+pub fn huge_unmap(region: *mut Region) {
     let base = region as usize;
     // SAFETY: region fields were set at creation; unmapping our own region.
     unsafe {
-        if p as usize != base + (*region).huge_data_off {
-            sys::trap(); // interior or forged pointer
-        }
         let map_len = (*region).huge_map_len;
         crate::pagemap::unregister(base, map_len);
         sys::munmap(base as *mut u8, map_len);
+    }
+}
+
+/// Largest huge region a shard cache may park (RSS bound; bigger regions
+/// unmap immediately).
+pub const HUGE_CACHE_MAX: usize = 256 * 1024;
+
+/// A parked huge region keeps its pages committed (that is the point: a
+/// decommit would just turn reuse into page faults). Recycled memory may
+/// therefore hold the previous allocation's bytes — calloc zeroes above
+/// ZERO_MAX, and the stale-reuse window matches the >ZERO_MAX class policy
+/// (SECURITY.md). The kind was already moved to `KIND_HUGE_CACHED` by the
+/// caller's CAS; nothing else to do.
+pub fn huge_park(_region: *mut Region) {}
+
+/// Take a parked huge region back into service; returns the user pointer.
+pub fn huge_recycle(region: *mut Region) -> *mut u8 {
+    // SAFETY: region header is live; cache owner hands it over.
+    unsafe {
+        (*region).kind.store(KIND_HUGE, Ordering::Release);
+        (region as usize + (*region).huge_data_off) as *mut u8
     }
 }

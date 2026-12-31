@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use steelc_alloc::{free, malloc, malloc_usable_size};
+use steelc_alloc::{free, malloc, malloc_usable_size, ZERO_MAX};
 
 /// Producer/consumer: every block is allocated on one thread and freed on
 /// another, so every free takes the remote path of some shard.
@@ -47,13 +47,15 @@ fn cross_thread_free_roundtrip() {
                     assert!(!p.is_null());
                     let usable = malloc_usable_size(p);
                     assert!(usable >= size);
-                    unsafe {
-                        assert!(
-                            std::slice::from_raw_parts(p, usable)
-                                .iter()
-                                .all(|&b| b == 0),
-                            "fresh allocation not zero (remote frees must zero)"
-                        );
+                    if cfg!(not(feature = "insecure-perf")) && usable <= ZERO_MAX {
+                        unsafe {
+                            assert!(
+                                std::slice::from_raw_parts(p, usable)
+                                    .iter()
+                                    .all(|&b| b == 0),
+                                "fresh allocation not zero (remote frees must zero)"
+                            );
+                        }
                     }
                     let fill = (i % 249 + 1) as u8;
                     unsafe { std::ptr::write_bytes(p, fill, size) };

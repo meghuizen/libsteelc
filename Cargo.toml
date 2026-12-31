@@ -15,6 +15,7 @@ members = [
     "compat-glibc",
     "verify",
     "xtask",
+    "bench/mallocbench",
 ]
 # fuzz/ is deliberately outside the workspace: cargo-fuzz manages its own
 # profiles and libfuzzer-sys does not belong in the normal dependency graph.

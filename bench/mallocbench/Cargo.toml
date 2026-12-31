@@ -1,0 +1,13 @@
+[package]
+name = "steelc-mallocbench"
+description = "malloc benchmarks: steelc-alloc vs the system libc; instruction counts as the regression gate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+steelc-alloc = { path = "../../alloc" }
+steelc-sys = { path = "../../sys" }
+
+[lints]
+workspace = true

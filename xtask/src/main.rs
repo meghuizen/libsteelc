@@ -15,9 +15,7 @@ fn main() {
         "smoke" => todo_stage(
             "smoke: busybox/zlib/sqlite + TLS (OpenSSL, rustls, X25519+ML-KEM) (phase 2+)",
         ),
-        "bench" => todo_stage(
-            "bench: malloc/string vs musl+glibc; instruction counts as the gate (phase 2)",
-        ),
+        "bench" => bench(rest),
         "fuzz" => todo_stage(
             "fuzz: cargo +nightly fuzz run <target> -- -max_total_time=<budget> (see fuzz/)",
         ),
@@ -108,6 +106,22 @@ fn test(rest: &[String]) -> i32 {
         eprintln!("(libc-test + glibc subset need the dist sysroot: see tests/, phase 1)");
     }
     code
+}
+
+/// malloc benchmarks (release build): print, --record or --check the
+/// instruction baseline (bench/insn-baseline-<arch>.txt). Pass --target
+/// <triple> to bench against musl under qemu (wall time only there).
+fn bench(rest: &[String]) -> i32 {
+    let mut c = Command::new("cargo");
+    c.args(["run", "--release", "-p", "steelc-mallocbench"]);
+    if let Some(i) = rest.iter().position(|a| a == "--target") {
+        if let Some(t) = rest.get(i + 1) {
+            c.args(["--target", t]);
+        }
+    }
+    c.arg("--");
+    c.args(rest.iter().filter(|a| *a == "--record" || *a == "--check"));
+    run("mallocbench (release)", c)
 }
 
 fn abi_check() -> i32 {

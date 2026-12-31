@@ -3,7 +3,9 @@
 //! against a shadow map.
 
 use std::collections::BTreeMap;
-use steelc_alloc::{calloc, free, malloc, malloc_usable_size, realloc, MIN_ALIGN, SMALL_MAX};
+use steelc_alloc::{
+    calloc, free, malloc, malloc_usable_size, realloc, MIN_ALIGN, SMALL_MAX, ZERO_MAX,
+};
 
 /// Shadow of every live allocation: base -> (size, fill byte).
 /// Asserts the core invariants the allocator must uphold.
@@ -101,7 +103,7 @@ fn allocator_vs_shadow_map() {
             assert!(usable >= size);
             let fill = (step % 251 + 1) as u8;
             unsafe {
-                if cfg!(not(feature = "insecure-perf")) {
+                if cfg!(not(feature = "insecure-perf")) && usable <= ZERO_MAX {
                     assert!(
                         std::slice::from_raw_parts(p, usable)
                             .iter()
