@@ -12,7 +12,9 @@
 //! The `insecure-perf` feature (SECURITY.md opt-in) disables quarantine,
 //! zero-on-free and randomized placement; calloc then zeroes at allocation.
 
-use crate::classes::{class_to_size, size_to_class, MIN_ALIGN, NUM_CLASSES, SMALL_MAX, ZERO_MAX};
+use crate::classes::{
+    class_to_size, size_to_class, slot_of, MIN_ALIGN, NUM_CLASSES, SMALL_MAX, ZERO_MAX,
+};
 use crate::pagemap;
 use crate::segment::{
     self, Region, SlabMeta, CLASS_NONE, KIND_HUGE, KIND_HUGE_CACHED, KIND_SLABBED, NOT_QUEUED,
@@ -124,6 +126,18 @@ const SHARD_INIT: Shard = Shard {
 };
 
 static SHARDS_TBL: [Shard; SHARDS] = [SHARD_INIT; SHARDS];
+
+/// Best-effort read prefetch (performance only; never correctness).
+#[inline]
+fn prefetch(p: *const u8) {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: prefetch never faults.
+    unsafe {
+        core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(p.cast())
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = p;
+}
 
 /// This thread's shard index: Fibonacci hash of the architecture thread
 /// pointer. Distribution-only — correctness never depends on the key.
@@ -453,14 +467,9 @@ fn validate_small(region: *mut Region, addr: usize) -> (*mut SlabMeta, u32, usiz
         sys::trap(); // unbound slab
     }
     let size = class_to_size(class as usize);
-    let in_slab = offset % SLAB_SIZE;
-    if !in_slab.is_multiple_of(size) {
-        sys::trap(); // interior pointer
-    }
-    let slot = (in_slab / size) as u32;
-    if slot >= (SLAB_SIZE / size) as u32 {
-        sys::trap(); // tail remainder of the slab
-    }
+    let Some(slot) = slot_of(class as usize, offset % SLAB_SIZE) else {
+        sys::trap(); // interior pointer or tail remainder
+    };
     (meta, slot, size)
 }
 
@@ -474,6 +483,12 @@ fn free_small(region: *mut Region, addr: usize) {
             unsafe {
                 let slots = (*meta).slots();
                 if HARDENED {
+                    // The next free will release ring[ring_pos+1]'s slab:
+                    // start pulling its (usually cold) metadata now.
+                    let upcoming = heap.ring[(heap.ring_pos + 1) % RING].slab;
+                    if !upcoming.is_null() {
+                        prefetch(upcoming as *const u8);
+                    }
                     slots.quarantine_insert(slot); // traps on double free
                                                    // Zero-on-free (SECURITY.md); keeps free memory zero.
                     core::ptr::write_bytes(addr as *mut u8, 0, size);

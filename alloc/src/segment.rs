@@ -123,10 +123,13 @@ impl Slots {
                 (w, self.bitmap[w].trailing_zeros())
             }
             Some(r) => {
-                let n = xorshift(r) % u64::from(self.summary.count_ones());
+                // Uniform-enough pick without a divide: Lemire multiply-shift
+                // range reduction of 32 random bits onto [0, popcount).
+                let x = xorshift(r);
+                let n = ((x & 0xFFFF_FFFF) * u64::from(self.summary.count_ones())) >> 32;
                 let w = nth_set_bit(self.summary, n) as usize;
                 let word = self.bitmap[w];
-                let n = xorshift(r) % u64::from(word.count_ones());
+                let n = ((x >> 32) * u64::from(word.count_ones())) >> 32;
                 (w, nth_set_bit(word, n))
             }
         };
@@ -182,9 +185,40 @@ fn xorshift(state: &mut u64) -> u64 {
     x
 }
 
-/// Index of the `n`-th (0-based) set bit of `word` (`n` < popcount):
-/// branchless-ish binary search over halves, 6 fixed steps.
-fn nth_set_bit(mut word: u64, mut n: u64) -> u32 {
+/// Index of the `n`-th (0-based) set bit of `word` (`n` < popcount).
+/// On x86_64 with BMI2 (detected once via cpuid) this is a single PDEP;
+/// elsewhere a 6-step binary search over halves.
+#[inline]
+fn nth_set_bit(word: u64, n: u64) -> u32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use core::sync::atomic::AtomicU8;
+        static HAS_BMI2: AtomicU8 = AtomicU8::new(0); // 0 unknown, 1 yes, 2 no
+        let state = HAS_BMI2.load(Ordering::Relaxed);
+        let has = if state == 0 {
+            let yes = (core::arch::x86_64::__cpuid_count(7, 0).ebx >> 8) & 1 == 1;
+            HAS_BMI2.store(if yes { 1 } else { 2 }, Ordering::Relaxed);
+            yes
+        } else {
+            state == 1
+        };
+        if has {
+            // SAFETY: BMI2 presence was just verified via cpuid.
+            return unsafe { nth_set_bit_pdep(word, n) };
+        }
+    }
+    nth_set_bit_generic(word, n)
+}
+
+/// PDEP deposits the single bit `1 << n` into the n-th set position.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "bmi2")]
+fn nth_set_bit_pdep(word: u64, n: u64) -> u32 {
+    // Deposits the single bit `1 << n` into the n-th set position of `word`.
+    core::arch::x86_64::_pdep_u64(1u64 << n, word).trailing_zeros()
+}
+
+fn nth_set_bit_generic(mut word: u64, mut n: u64) -> u32 {
     let mut r = 0u32;
     let mut shift = 32u32;
     while shift > 0 {
@@ -463,5 +497,30 @@ pub fn huge_recycle(region: *mut Region) -> *mut u8 {
     unsafe {
         (*region).kind.store(KIND_HUGE, Ordering::Release);
         (region as usize + (*region).huge_data_off) as *mut u8
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{nth_set_bit, nth_set_bit_generic};
+
+    #[test]
+    fn nth_set_bit_paths_agree() {
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        for _ in 0..10_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let word = x | 1; // never empty
+            for n in 0..u64::from(word.count_ones()) {
+                assert_eq!(
+                    nth_set_bit(word, n),
+                    nth_set_bit_generic(word, n),
+                    "{word:#x} {n}"
+                );
+            }
+        }
+        assert_eq!(nth_set_bit(u64::MAX, 63), 63);
+        assert_eq!(nth_set_bit(1 << 40, 0), 40);
     }
 }

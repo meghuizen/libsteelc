@@ -41,6 +41,41 @@ pub fn size_to_class(size: usize) -> usize {
     }
 }
 
+/// Fixed-point reciprocals: exact `floor(n / class_size)` for n < 2^16 via
+/// one multiply and shift (the free path validates slots without a divide).
+const RECIP: [u64; NUM_CLASSES] = {
+    let mut t = [0u64; NUM_CLASSES];
+    let mut c = 0;
+    while c < NUM_CLASSES {
+        t[c] = (1u64 << 48) / class_to_size(c) as u64 + 1;
+        c += 1;
+    }
+    t
+};
+
+/// Slots per 64 KiB slab, per class.
+const BLOCKS: [u16; NUM_CLASSES] = {
+    let mut t = [0u16; NUM_CLASSES];
+    let mut c = 0;
+    while c < NUM_CLASSES {
+        t[c] = ((1usize << 16) / class_to_size(c)) as u16;
+        c += 1;
+    }
+    t
+};
+
+/// Resolve a byte offset within a slab to its slot index; `None` when the
+/// offset is an interior pointer or lands in the slab's tail remainder.
+#[inline]
+pub fn slot_of(class: usize, in_slab: usize) -> Option<u32> {
+    let slot = (in_slab as u64 * RECIP[class]) >> 48;
+    if slot as usize * class_to_size(class) == in_slab && slot < u64::from(BLOCKS[class]) {
+        Some(slot as u32)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,6 +90,31 @@ mod tests {
             prev = s;
         }
         assert_eq!(class_to_size(NUM_CLASSES - 1), SMALL_MAX);
+    }
+
+    #[test]
+    fn slot_of_matches_division() {
+        for class in 0..NUM_CLASSES {
+            let size = class_to_size(class);
+            let blocks = (1usize << 16) / size;
+            for in_slab in (0..1usize << 16).step_by(8) {
+                let expect = if in_slab % size == 0 && in_slab / size < blocks {
+                    Some((in_slab / size) as u32)
+                } else {
+                    None
+                };
+                assert_eq!(
+                    slot_of(class, in_slab),
+                    expect,
+                    "class {class} off {in_slab}"
+                );
+            }
+            // Exact slot starts and their neighbours.
+            for slot in 0..blocks {
+                assert_eq!(slot_of(class, slot * size), Some(slot as u32));
+                assert_eq!(slot_of(class, slot * size + 1), None);
+            }
+        }
     }
 
     #[test]
