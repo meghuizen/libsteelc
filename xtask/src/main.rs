@@ -85,7 +85,7 @@ fn test(rest: &[String]) -> i32 {
         // (x86-64-gnu); the musl targets below run against real musl.
         // Crates with arch-specific code or concurrency join the matrix.
         for target in ["aarch64-unknown-linux-musl", "riscv64gc-unknown-linux-musl"] {
-            eprintln!("== sys+alloc+simdstr on {target} via qemu-user");
+            eprintln!("== sys+alloc+simdstr+rt on {target} via qemu-user");
             let mut c = Command::new("cargo");
             c.args([
                 "test",
@@ -95,6 +95,8 @@ fn test(rest: &[String]) -> i32 {
                 "steelc-alloc",
                 "-p",
                 "steelc-simdstr",
+                "-p",
+                "steelc-rt",
                 "--target",
                 target,
             ]);

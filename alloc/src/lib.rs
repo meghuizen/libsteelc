@@ -23,6 +23,7 @@ mod pagemap;
 mod segment;
 
 pub use classes::{MIN_ALIGN, SMALL_MAX, ZERO_MAX};
+pub use heap::{fork_child, fork_parent, fork_prepare};
 
 /// C `malloc`: 16-aligned, zero-initialized by the free-memory invariant;
 /// null on OOM. `malloc(0)` returns a unique pointer (musl behavior).

@@ -135,11 +135,22 @@ for correctness, only for distribution.
 
 ## Phases
 
-- rt phase A: auxv parse, main-thread TCB/TLS, errno, hwcaps (unblocks
-  simdstr dispatch and `--tune`).
-- rt phase B: pthread_create/join/exit with the mapping above, __unmapself
-  asm, CLONE_SETTLS; allocator switches from TP-hash to TCB slot; fork
-  quiescence wired to pthread_atfork.
+- rt phase A — DONE (hosted): auxv parse (from pairs for `_start`, from
+  /proc/self/auxv hosted), hwcaps probe, TCB layout (musl head: self@0,
+  canary@0x28 on x86_64; layout-asserted) and TCB-based errno. Main-thread
+  TCB install needs phase C (`_start`); until then errno is live on
+  rt-spawned threads only.
+- rt phase B — DONE (core): thread spawn/join/exit per the mapping above —
+  clone3 primary, legacy clone fallback (qemu-user/pre-5.3), CLONE_SETTLS,
+  CHILD_CLEARTID + SHARED futex wait as the join protocol (the kernel's
+  exit wake is shared; a private wait sleeps forever), joiner unmaps,
+  detached threads self-unmap via the per-arch `__unmapself` naked asm.
+  fork quiesces the allocator (all shard locks across clone; child resets
+  locks and drains every remote-free list) and dampens fork-bomb retry
+  storms (SECURITY.md). Still TODO in phase B scope: the allocator's
+  TP-hash -> TCB-slot switch (only sound once EVERY thread has an rt TCB,
+  i.e. with phase C bring-up), pthread_atfork user handlers,
+  MADV_GUARD_INSTALL guards, shadow stacks, rseq registration.
 - rt phase C: static-PIE self-reloc, init arrays, full exit path, dlstart
   handoff for the dynamic linker (ld).
 - Per new arch: follow .claude/skills/add-architecture/SKILL.md — one Lanes

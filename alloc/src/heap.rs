@@ -37,6 +37,11 @@ const HARDENED: bool = !cfg!(feature = "insecure-perf");
 struct Lock(AtomicU32);
 
 impl Lock {
+    /// Force-unlock in the fork child: the owner may not exist there.
+    fn reset(&self) {
+        self.0.store(0, Ordering::Release);
+    }
+
     fn lock(&self) {
         if self
             .0
@@ -597,3 +602,31 @@ pub fn realloc(p: *mut u8, size: usize) -> *mut u8 {
 
 const _: () = assert!(SEGMENT_SIZE.is_multiple_of(SLAB_SIZE));
 const _: () = assert!(SHARDS.is_power_of_two());
+
+/// Pre-fork quiescence: hold every shard lock across the clone so no lock
+/// state is duplicated mid-critical-section (docs/rt-design.md, fork).
+pub fn fork_prepare() {
+    for shard in SHARDS_TBL.iter() {
+        shard.lock.lock();
+    }
+}
+
+/// Post-fork, parent side: release what fork_prepare took.
+pub fn fork_parent() {
+    for shard in SHARDS_TBL.iter() {
+        shard.lock.unlock();
+    }
+}
+
+/// Post-fork, child side: the child is single-threaded and owns every
+/// shard. Reset the locks (their holders do not exist here) and drain all
+/// pending remote frees, since the threads that would have drained them
+/// are gone.
+pub fn fork_child() {
+    for shard in SHARDS_TBL.iter() {
+        shard.lock.reset();
+    }
+    for s in 0..SHARDS {
+        locked(s, drain_dirty);
+    }
+}

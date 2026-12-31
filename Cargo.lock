@@ -49,6 +49,10 @@ version = "0.0.1"
 [[package]]
 name = "steelc-rt"
 version = "0.0.1"
+dependencies = [
+ "steelc-alloc",
+ "steelc-sys",
+]
 
 [[package]]
 name = "steelc-simdstr"

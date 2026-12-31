@@ -53,6 +53,24 @@ pub mod futex {
     pub const WAKE_PRIVATE: usize = 1 | 128;
 }
 
+/// futex(2) FUTEX_WAIT (shared): for words the KERNEL wakes — the
+/// CHILD_CLEARTID join protocol wakes shared, so a private wait would
+/// never match. Everything process-internal uses `futex_wait`.
+pub fn futex_wait_shared(addr: &core::sync::atomic::AtomicU32, expected: u32) -> isize {
+    // SAFETY: addr is a live, aligned u32; null timeout blocks indefinitely.
+    unsafe {
+        arch::syscall6(
+            arch::nr::FUTEX,
+            addr as *const _ as usize,
+            0, // FUTEX_WAIT, shared
+            expected as usize,
+            0,
+            0,
+            0,
+        )
+    }
+}
+
 /// futex(2) FUTEX_WAIT_PRIVATE: sleep while `*addr == expected`, no timeout.
 /// Returns 0 or -errno (-EAGAIN when the value already changed).
 pub fn futex_wait(addr: &core::sync::atomic::AtomicU32, expected: u32) -> isize {
@@ -169,3 +187,102 @@ pub fn getrandom(buf: &mut [u8], flags: usize) -> isize {
         )
     }
 }
+
+/// AT_FDCWD for openat(2): resolve relative paths against the CWD.
+pub const AT_FDCWD: isize = -100;
+
+/// Raw openat(2), flags O_RDONLY|O_CLOEXEC. Returns fd or -errno.
+///
+/// # Safety
+/// `path` must be a NUL-terminated string.
+pub unsafe fn open_ro(path: *const u8) -> isize {
+    const O_CLOEXEC: usize = 0o2000000;
+    unsafe {
+        arch::syscall6(
+            arch::nr::OPENAT,
+            AT_FDCWD as usize,
+            path as usize,
+            O_CLOEXEC,
+            0,
+            0,
+            0,
+        )
+    }
+}
+
+/// Raw read(2) into `buf`. Returns bytes read or -errno.
+pub fn read(fd: isize, buf: &mut [u8]) -> isize {
+    // SAFETY: the kernel writes at most `buf.len()` bytes into `buf`.
+    unsafe {
+        arch::syscall3(
+            arch::nr::READ,
+            fd as usize,
+            buf.as_mut_ptr() as usize,
+            buf.len(),
+        )
+    }
+}
+
+/// Raw close(2). Returns 0 or -errno.
+pub fn close(fd: isize) -> isize {
+    // SAFETY: closing a file descriptor has no memory effects.
+    unsafe { arch::syscall3(arch::nr::CLOSE, fd as usize, 0, 0) }
+}
+
+/// Raw wait4(2) without rusage. Returns pid or -errno.
+pub fn wait4(pid: isize, status: &mut i32, options: usize) -> isize {
+    // SAFETY: the kernel writes one i32 into `status`.
+    unsafe {
+        arch::syscall6(
+            arch::nr::WAIT4,
+            pid as usize,
+            status as *mut i32 as usize,
+            options,
+            0,
+            0,
+            0,
+        )
+    }
+}
+
+/// fork(2), spelled as clone(SIGCHLD) so it exists on every architecture.
+/// Returns child pid in the parent, 0 in the child, or -errno. Callers that
+/// hold allocator state use `steelc_rt::fork` (quiescence) instead.
+pub fn fork_raw() -> isize {
+    const SIGCHLD: usize = 17;
+    // SAFETY: clone with a null stack duplicates the caller, fork semantics.
+    unsafe { arch::syscall6(arch::nr::CLONE, SIGCHLD, 0, 0, 0, 0, 0) }
+}
+
+/// exit(2) for the current thread (the process exits with its last thread).
+pub fn exit(code: i32) -> ! {
+    // SAFETY: exit takes no pointers.
+    unsafe { arch::syscall3(arch::nr::EXIT, code as usize, 0, 0) };
+    trap() // unreachable
+}
+
+/// gettid(2).
+pub fn gettid() -> u32 {
+    // SAFETY: gettid takes no arguments.
+    (unsafe { arch::syscall3(arch::nr::GETTID, 0, 0, 0) }) as u32
+}
+
+/// Raw nanosleep(2) for `ns` nanoseconds (no EINTR retry; callers that
+/// need exact sleeps handle -EINTR themselves).
+pub fn nanosleep(ns: u64) -> isize {
+    let ts = [(ns / 1_000_000_000) as usize, (ns % 1_000_000_000) as usize];
+    // SAFETY: ts is a valid timespec for the duration of the call.
+    unsafe { arch::syscall3(arch::nr::NANOSLEEP, ts.as_ptr() as usize, 0, 0) }
+}
+
+/// Raw prlimit64(2) on the calling process. `new` as (soft, hard), `old`
+/// receives the previous limit when non-null. Returns 0 or -errno.
+pub fn prlimit64(resource: usize, new: Option<&[u64; 2]>, old: Option<&mut [u64; 2]>) -> isize {
+    let newp = new.map_or(0, |r| r as *const _ as usize);
+    let oldp = old.map_or(0, |r| r as *mut _ as usize);
+    // SAFETY: pointers are valid rlimit64 structs or null.
+    unsafe { arch::syscall6(arch::nr::PRLIMIT64, 0, resource, newp, oldp, 0, 0) }
+}
+
+/// RLIMIT_NPROC: max processes for the real user id.
+pub const RLIMIT_NPROC: usize = 6;

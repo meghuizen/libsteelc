@@ -1,10 +1,44 @@
-//! Runtime: `_start`, auxv parsing, TLS setup following the musl layout,
-//! clone-based thread start, setjmp/longjmp (asm, with pointer mangling).
-//! Also provides crt1.o/crti.o/crtn.o/Scrt1.o (see rt/asm).
+//! Runtime: process and thread bring-up (docs/rt-design.md). Phase A: auxv,
+//! hwcaps, the TCB layout and errno. Phase B: thread create/join/exit
+//! (clone3 + legacy fallback, CHILD_CLEARTID join, `__unmapself` for
+//! detached) and fork with allocator quiescence. Phase C (TODO): `_start`,
+//! static-PIE self-reloc, init arrays, the pthread ABI surface, crt objects
+//! (rt/asm), and the main thread's own TCB — until then the host libc owns
+//! process start and the main thread's TP.
 #![no_std]
 
-/// Hwcap detection at process start; fills the simdstr dispatch tables
-/// BEFORE the RELRO seal, read-only afterwards.
-pub fn init_hwcaps() {
-    // TODO phase 2: AT_HWCAP/AT_HWCAP2 via auxv, cpuid on x86, hwprobe on riscv.
+pub mod arch_stubs {
+    //! Per-arch naked thread asm (clone entry, `__unmapself`).
+    #[cfg(target_arch = "aarch64")]
+    mod aarch64;
+    #[cfg(target_arch = "aarch64")]
+    pub use aarch64::*;
+
+    #[cfg(target_arch = "riscv64")]
+    mod riscv64;
+    #[cfg(target_arch = "riscv64")]
+    pub use riscv64::*;
+
+    #[cfg(target_arch = "x86_64")]
+    mod x86_64;
+    #[cfg(target_arch = "x86_64")]
+    pub use x86_64::*;
+}
+use arch_stubs as arch;
+
+pub mod auxv;
+pub mod errno;
+pub mod fork;
+pub mod hwcaps;
+pub mod tcb;
+pub mod thread;
+
+pub use fork::fork;
+pub use thread::{spawn, Thread};
+
+/// Hwcap detection; fills the simdstr dispatch tables BEFORE the RELRO
+/// seal, read-only afterwards (TODO phase 2 simdstr: the dispatch table
+/// itself — hwcaps::get() is the source it will consume).
+pub fn init_hwcaps() -> hwcaps::Hwcaps {
+    hwcaps::get()
 }

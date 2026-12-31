@@ -36,3 +36,13 @@ parser, ld.so reloc parser. Corpus lives in the repo;
 
 Report privately to the maintainers (TODO: contact). No public issues for
 unreleased fixes.
+
+## Fork-bomb damping
+
+The real fork-bomb limit is the kernel's (`RLIMIT_NPROC`, cgroup
+`pids.max`); no libc can stop an exponential bomb. What `fork` here does
+stop is the retry storm that makes a bomb (or a buggy respawn loop) lethal
+once that limit is hit: consecutive `EAGAIN`/`ENOMEM` fork results sleep
+with exponential backoff (1 ms doubling to 1 s) before returning. A failure
+loop converges to one syscall per second per process; one incidental
+failure costs ~1 ms; any success resets the backoff. Always on.

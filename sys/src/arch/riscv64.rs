@@ -14,6 +14,24 @@ pub mod nr {
     pub const GETRANDOM: usize = 278;
     /// mseal(2), Linux 6.10+
     pub const MSEAL: usize = 462;
+    /// openat(2)
+    pub const OPENAT: usize = 56;
+    /// read(2)
+    pub const READ: usize = 63;
+    /// close(2)
+    pub const CLOSE: usize = 57;
+    /// wait4(2)
+    pub const WAIT4: usize = 260;
+    /// clone(2)
+    pub const CLONE: usize = 220;
+    /// exit(2)
+    pub const EXIT: usize = 93;
+    /// gettid(2)
+    pub const GETTID: usize = 178;
+    /// nanosleep(2)
+    pub const NANOSLEEP: usize = 101;
+    /// prlimit64(2)
+    pub const PRLIMIT64: usize = 261;
     /// futex(2)
     pub const FUTEX: usize = 98;
 }
