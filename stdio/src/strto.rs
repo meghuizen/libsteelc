@@ -42,6 +42,9 @@ pub struct FloatResult {
     pub value: f64,
     /// Bytes consumed (C's endptr offset); 0 = no conversion.
     pub len: usize,
+    /// C's ERANGE condition: overflow to infinity, or underflow (a
+    /// nonzero input that rounds to zero or a subnormal).
+    pub erange: bool,
 }
 
 /// Float spec for the generic driver.
@@ -778,28 +781,40 @@ fn scan_float<G: Grid>(s: &[u8]) -> FloatResult {
                 f64::INFINITY
             },
             len: end,
+            erange: false, // a literal infinity is not a range error
         };
     }
     if lower(j) == Some(b'n') && lower(j + 1) == Some(b'a') && lower(j + 2) == Some(b'n') {
         return FloatResult {
             value: if neg { -f64::NAN } else { f64::NAN },
             len: j + 3,
+            erange: false,
         };
     }
     // Hex?
     if lower(j) == Some(b'0') && (lower(j + 1) == Some(b'x')) {
         let mut at = j + 2;
         if let Some(v) = parse_hex::<G>(s, &mut at, neg) {
-            return FloatResult { value: v, len: at };
+            let erange = v.is_infinite() || (v == 0.0 && hex_had_nonzero(s, j + 2, at));
+            return FloatResult {
+                value: v,
+                len: at,
+                erange,
+            };
         }
         // "0x" with no digits: C parses "0".
         return FloatResult {
             value: if neg { -0.0 } else { 0.0 },
             len: j + 1,
+            erange: false,
         };
     }
     let Some(q) = quick_parse(s, start_num) else {
-        return FloatResult { value: 0.0, len: 0 };
+        return FloatResult {
+            value: 0.0,
+            len: 0,
+            erange: false,
+        };
     };
     let v = if q.n_sig == 0 {
         0.0
@@ -846,10 +861,30 @@ fn scan_float<G: Grid>(s: &[u8]) -> FloatResult {
             }
         }
     };
+    // ERANGE: overflow, full underflow, or a subnormal result (glibc and
+    // musl both flag gradual underflow).
+    let nonzero_input = q.n_sig > 0;
+    let erange = nonzero_input && (v.is_infinite() || v == 0.0 || is_subnormal::<G>(v));
     FloatResult {
         value: if q.neg { -v } else { v },
         len: q.end,
+        erange,
     }
+}
+
+fn is_subnormal<G: Grid>(v: f64) -> bool {
+    if v == 0.0 || !v.is_finite() {
+        return false;
+    }
+    let (m, _) = G::decompose(v);
+    m >> G::MANT_BITS == 0
+}
+
+/// Did the hex digits between `from` and `to` contain a nonzero digit?
+fn hex_had_nonzero(s: &[u8], from: usize, to: usize) -> bool {
+    s[from..to.min(s.len())]
+        .iter()
+        .any(|&b| b.is_ascii_hexdigit() && b != b'0')
 }
 
 /// strtod core over a byte slice (no NUL needed).

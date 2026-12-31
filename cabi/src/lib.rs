@@ -8,6 +8,7 @@ extern crate alloc as rust_alloc;
 use steelc_galloc as _;
 
 mod alloc;
+mod errno;
 mod process;
 mod pthread;
 mod regex;

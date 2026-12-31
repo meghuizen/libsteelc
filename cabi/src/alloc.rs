@@ -6,7 +6,11 @@ use core::ffi::c_void;
 /// C contract of malloc; the result is released with `free`.
 #[no_mangle]
 pub unsafe extern "C" fn steelc_malloc(size: usize) -> *mut c_void {
-    steelc_alloc::malloc(size).cast()
+    let p = steelc_alloc::malloc(size);
+    if p.is_null() && size != 0 {
+        steelc_rt::errno::set(crate::errno::err::ENOMEM);
+    }
+    p.cast()
 }
 
 /// # Safety

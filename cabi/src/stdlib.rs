@@ -3,11 +3,12 @@
 //! strtod/strtof are CORRECTLY ROUNDED for every input (exact big-int
 //! halfway comparisons, see stdio/src/strto.rs) — including subnormals,
 //! the overflow boundary and hex floats; strtof rounds once, on the f32
-//! grid. errno/ERANGE is TODO phase F (needs take-charge
-//! __errno_location; setting errno on host-libc threads would write
-//! into a foreign TCB). Return values follow C: HUGE_VAL on overflow,
-//! 0 on underflow or no conversion.
+//! grid. errno: ERANGE on over/underflow, EINVAL on a bad base, through
+//! rt::errno's TCB cell (host-libc threads use the safe fallback cell;
+//! see rt/src/errno.rs).
 
+use crate::errno::err::{EINVAL, ERANGE};
+use steelc_rt::errno;
 use steelc_stdio::strto;
 
 unsafe fn with_cstr<R>(s: *const u8, f: impl FnOnce(&[u8]) -> (R, usize)) -> (R, usize) {
@@ -29,19 +30,21 @@ unsafe fn set_end(s: *const u8, endptr: *mut *mut u8, consumed: usize) {
 #[no_mangle]
 pub unsafe extern "C" fn steelc_strtod(s: *const u8, endptr: *mut *mut u8) -> f64 {
     // SAFETY: caller contract.
-    let (v, used) = unsafe {
+    let ((v, er), used) = unsafe {
         with_cstr(s, |b| {
             let r = strto::strtod(b);
-            (r.value, r.len)
+            ((r.value, r.erange), r.len)
         })
     };
     // SAFETY: caller contract.
     unsafe { set_end(s, endptr, used) };
     if used == 0 {
-        0.0
-    } else {
-        v
+        return 0.0;
     }
+    if er {
+        errno::set(ERANGE);
+    }
+    v
 }
 
 /// # Safety
@@ -49,19 +52,21 @@ pub unsafe extern "C" fn steelc_strtod(s: *const u8, endptr: *mut *mut u8) -> f6
 #[no_mangle]
 pub unsafe extern "C" fn steelc_strtof(s: *const u8, endptr: *mut *mut u8) -> f32 {
     // SAFETY: caller contract.
-    let (v, used) = unsafe {
+    let ((v, er), used) = unsafe {
         with_cstr(s, |b| {
             let r = strto::strtof(b);
-            (r.value, r.len)
+            ((r.value, r.erange), r.len)
         })
     };
     // SAFETY: caller contract.
     unsafe { set_end(s, endptr, used) };
     if used == 0 {
-        0.0
-    } else {
-        v as f32
+        return 0.0;
     }
+    if er {
+        errno::set(ERANGE);
+    }
+    v as f32
 }
 
 /// # Safety
@@ -74,6 +79,7 @@ pub unsafe extern "C" fn steelc_atof(s: *const u8) -> f64 {
 
 fn clamp_signed(v: u64, neg: bool, overflow: bool) -> i64 {
     if overflow || (!neg && v > i64::MAX as u64) || (neg && v > 1 << 63) {
+        errno::set(ERANGE);
         if neg {
             i64::MIN
         } else {
@@ -88,6 +94,7 @@ fn clamp_signed(v: u64, neg: bool, overflow: bool) -> i64 {
 
 fn clamp_unsigned(v: u64, neg: bool, overflow: bool) -> u64 {
     if overflow {
+        errno::set(ERANGE);
         u64::MAX
     } else if neg {
         v.wrapping_neg() // C: unsigned conversion of the negated value
@@ -96,10 +103,24 @@ fn clamp_unsigned(v: u64, neg: bool, overflow: bool) -> u64 {
     }
 }
 
+fn base_ok(base: i32) -> bool {
+    if base == 0 || (2..=36).contains(&base) {
+        true
+    } else {
+        errno::set(EINVAL);
+        false
+    }
+}
+
 /// # Safety
 /// C contract of strtol (long == i64 on all steelc targets).
 #[no_mangle]
 pub unsafe extern "C" fn steelc_strtol(s: *const u8, endptr: *mut *mut u8, base: i32) -> i64 {
+    if !base_ok(base) {
+        // SAFETY: caller contract.
+        unsafe { set_end(s, endptr, 0) };
+        return 0;
+    }
     // SAFETY: caller contract.
     let ((v, neg, used, ovf), _) =
         unsafe { with_cstr(s, |b| (strto::strtoint(b, base as u32), 0)) };
@@ -120,6 +141,11 @@ pub unsafe extern "C" fn steelc_strtoll(s: *const u8, endptr: *mut *mut u8, base
 /// C contract of strtoul.
 #[no_mangle]
 pub unsafe extern "C" fn steelc_strtoul(s: *const u8, endptr: *mut *mut u8, base: i32) -> u64 {
+    if !base_ok(base) {
+        // SAFETY: caller contract.
+        unsafe { set_end(s, endptr, 0) };
+        return 0;
+    }
     // SAFETY: caller contract.
     let ((v, neg, used, ovf), _) =
         unsafe { with_cstr(s, |b| (strto::strtoint(b, base as u32), 0)) };

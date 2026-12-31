@@ -36,9 +36,10 @@ static ERRNO_OK: AtomicU32 = AtomicU32::new(0);
 
 fn worker(arg: usize) -> usize {
     // TP is our TCB here (CLONE_SETTLS): errno is real thread-local state.
+    assert!(Tcb::is_ours(), "rt thread carries the magic");
+    errno::set(arg as i32);
     // SAFETY: rt-spawned thread.
     unsafe {
-        errno::set(arg as i32);
         let tcb = Tcb::current();
         assert_eq!((*tcb).self_ptr, tcb, "TCB self pointer");
         assert_ne!((*tcb).canary, 0, "canary filled from getrandom");
@@ -53,8 +54,8 @@ fn worker(arg: usize) -> usize {
         assert_eq!(*p.add(500), arg as u8);
     }
     steelc_alloc::free(p);
-    // SAFETY: rt-spawned thread; checks errno survived the allocator work.
-    if unsafe { errno::get() } == arg as i32 {
+    // Checks errno survived the allocator work.
+    if errno::get() == arg as i32 {
         ERRNO_OK.fetch_add(1, Ordering::AcqRel);
     }
     COUNTER.fetch_add(1, Ordering::AcqRel);
@@ -190,4 +191,17 @@ fn vdso_clock_agrees_with_syscall() {
 #[test]
 fn secure_flag_is_off_for_tests() {
     assert!(!steelc_rt::secure());
+}
+
+#[test]
+fn errno_on_foreign_thread_is_safe() {
+    // The test harness thread belongs to the HOST libc: the TCB magic must
+    // say "not ours" and errno must fall back to the global cell instead
+    // of writing into the host TCB.
+    assert!(!Tcb::is_ours(), "host thread must not look like ours");
+    errno::set(777);
+    assert_eq!(errno::get(), 777);
+    let loc = errno::location();
+    assert!(!loc.is_null());
+    assert_eq!(errno::location(), loc, "stable location");
 }

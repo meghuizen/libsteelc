@@ -194,6 +194,11 @@ void steelc_rewind(steelc_FILE *f);
 #define STEELC_SEEK_CUR 1
 #define STEELC_SEEK_END 2
 
+/* errno: per-thread cell (__errno_location contract). The real symbol
+ * name ships with the take-charge build. */
+int *steelc_errno_location(void);
+#define steelc_errno (*steelc_errno_location())
+
 /* stdlib conversions: strtod/strtof are correctly rounded for EVERY
  * input (exact halfway comparisons), hex floats included; strtof rounds
  * once on the float grid. errno/ERANGE is TODO (take-charge phase). */

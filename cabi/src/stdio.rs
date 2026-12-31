@@ -588,6 +588,7 @@ pub unsafe extern "C" fn steelc_fopen(path: *const u8, mode: *const u8) -> *mut 
     // SAFETY: caller contract.
     let fd = unsafe { sys::open_at(path, flags, 0o666) };
     if fd < 0 {
+        steelc_rt::errno::set(-fd);
         return core::ptr::null_mut();
     }
     File::open(fd, steelc_stdio::FULL)

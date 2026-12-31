@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <regex.h>
+#include <errno.h>
 
 static int fail(int code) { return code; }
 
@@ -138,6 +139,27 @@ int main(void) {
         }
         if (steelc_atoi("-123x") != -123) return fail(24);
         if (steelc_atof("2.5") != 2.5) return fail(25);
+
+        /* errno wiring: overflow -> ERANGE, bad base -> EINVAL, and a
+         * successful call leaves errno alone (C contract). */
+        steelc_errno = 0;
+        if (steelc_strtol("9223372036854775808", 0, 10) != 9223372036854775807L)
+            return fail(30);
+        if (steelc_errno != ERANGE) return fail(31);
+        steelc_errno = 0;
+        (void)steelc_strtol("5", 0, 1);
+        if (steelc_errno != EINVAL) return fail(32);
+        steelc_errno = 0;
+        if (steelc_strtod("1e400", 0) == 0.0) return fail(33);
+        if (steelc_errno != ERANGE) return fail(34);
+        steelc_errno = 0;
+        (void)steelc_strtod("1e-400", 0);
+        if (steelc_errno != ERANGE) return fail(35);
+        steelc_errno = 0;
+        if (steelc_strtol("42", 0, 10) != 42 || steelc_errno != 0) return fail(36);
+        if (!steelc_fopen("/nonexistent-steelc-test", "r")) {
+            if (steelc_errno != ENOENT) return fail(37);
+        } else return fail(38);
     }
 
     /* regex: host glibc as differential oracle — same match/nomatch and

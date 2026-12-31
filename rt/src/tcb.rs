@@ -37,6 +37,11 @@ pub struct Tcb {
     /// on x86_64; filled from getrandom(2)).
     pub canary: usize,
     // --- libsteelc internal ---
+    /// Identifies a TCB owned by this runtime (vs. a host libc's TCB when
+    /// code runs hosted): `MAGIC` right after the ABI head, early enough
+    /// that the read is within any libc's TCB allocation. errno location
+    /// and robust-list registration key off it.
+    pub magic: u64,
     /// Kernel tid: CHILD_SETTID writes it, CHILD_CLEARTID zeroes it and
     /// wakes joiners at exit. 0 = exited (or not yet started).
     pub tid: AtomicU32,
@@ -88,7 +93,24 @@ const _: () = assert!(core::mem::offset_of!(Tcb, self_ptr) == 0);
 #[cfg(target_arch = "x86_64")]
 const _: () = assert!(core::mem::offset_of!(Tcb, canary) == 0x28);
 
+/// "STEELCRT" — the owned-TCB marker.
+pub const MAGIC: u64 = u64::from_le_bytes(*b"STEELCRT");
+
 impl Tcb {
+    /// Does the calling thread's TP point at a TCB this runtime owns?
+    /// Safe to call on any thread: a foreign libc's TCB is mapped at the
+    /// magic offset (it sits right after the ABI head) and simply holds a
+    /// different value; a null TP reports false.
+    pub fn is_ours() -> bool {
+        let tp = sys::arch::thread_ptr() as *const Tcb;
+        if tp.is_null() {
+            return false;
+        }
+        // SAFETY: tp points at SOME libc's TCB; the magic offset is within
+        // the smallest real-world TCB head, so the read is mapped.
+        unsafe { (*tp).magic == MAGIC }
+    }
+
     /// Fill in a zeroed TCB in place: self pointer and a fresh canary.
     ///
     /// # Safety
@@ -105,6 +127,7 @@ impl Tcb {
         unsafe {
             (*tcb).self_ptr = tcb;
             (*tcb).canary = usize::from_ne_bytes(canary);
+            (*tcb).magic = MAGIC;
         }
     }
 
