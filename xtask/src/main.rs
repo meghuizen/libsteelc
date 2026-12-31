@@ -718,6 +718,8 @@ const LIBC_TEST_SUBSET: &[&str] = &[
     "random",
     "fnmatch",
     "time",
+    "wcsstr",
+    "wcstol",
 ];
 
 /// Build and run the libc-test subset against dist/<host>/lib/libc.a and

@@ -186,3 +186,94 @@ fn strtoint_family() {
         );
     }
 }
+
+/// Wide-encode an ASCII/Unicode string, 0-terminated.
+fn wides(s: &str) -> Vec<u32> {
+    s.chars().map(|c| c as u32).chain([0]).collect()
+}
+
+/// The WideSrc adapter sees exactly what the byte parser sees on ASCII:
+/// value, consumed length and erange must be identical to the slice path.
+#[test]
+fn widesrc_matches_slice_on_ascii() {
+    let cases = [
+        "0",
+        "  42xyz",
+        "-0x1p-3",
+        "+inf",
+        "nan",
+        "1e308",
+        "1e-400",
+        "0x",
+        "0x.8p1",
+        "   .5e2",
+        "123456789012345678901234567890",
+        "0777",
+        "0xffmore",
+        " -9223372036854775809",
+        "18446744073709551616",
+        "",
+        "   ",
+        "+-3",
+        "e5",
+        ".e5",
+    ];
+    for s in cases {
+        let wide = wides(s);
+        // SAFETY: 0-terminated vec.
+        let src = unsafe { strto::WideSrc::new(wide.as_ptr()) };
+        let a = strto::strtod(s.as_bytes());
+        let b = strto::strtod(&src);
+        assert_eq!(a.value.to_bits(), b.value.to_bits(), "{s:?}");
+        assert_eq!((a.len, a.erange), (b.len, b.erange), "{s:?}");
+        // SAFETY: 0-terminated vec.
+        let src = unsafe { strto::WideSrc::new(wide.as_ptr()) };
+        for base in [0u32, 8, 10, 16, 36] {
+            // SAFETY: 0-terminated vec.
+            let src2 = unsafe { strto::WideSrc::new(wide.as_ptr()) };
+            assert_eq!(
+                strto::strtoint(s.as_bytes(), base),
+                strto::strtoint(&src2, base),
+                "{s:?} base {base}"
+            );
+        }
+        let _ = src;
+    }
+}
+
+/// Non-ASCII wide chars terminate the token exactly like musl's '@'.
+#[test]
+fn widesrc_non_ascii_terminates() {
+    let w = wides("12\u{0663}4"); // 12 + ARABIC-INDIC THREE + 4
+                                  // SAFETY: 0-terminated vec.
+    let src = unsafe { strto::WideSrc::new(w.as_ptr()) };
+    let (v, neg, used, ovf) = strto::strtoint(&src, 10);
+    assert_eq!((v, neg, used, ovf), (12, false, 2, false));
+
+    let w = wides("\u{0663}99"); // leading non-ASCII: no conversion
+                                 // SAFETY: 0-terminated vec.
+    let src = unsafe { strto::WideSrc::new(w.as_ptr()) };
+    assert_eq!(strto::strtoint(&src, 10).2, 0);
+    // SAFETY: 0-terminated vec.
+    let src = unsafe { strto::WideSrc::new(w.as_ptr()) };
+    assert_eq!(strto::strtod(&src).len, 0);
+}
+
+/// Arbitrarily long wide digit runs: no buffering, exact consumed count.
+#[test]
+fn widesrc_long_digits() {
+    let mut s: Vec<u32> = Vec::new();
+    s.extend("1".chars().map(|c| c as u32));
+    s.extend(std::iter::repeat_n('0' as u32, 20_000));
+    s.extend([0x4e2d, 0]); // non-ASCII tail, then NUL
+                           // SAFETY: 0-terminated vec.
+    let src = unsafe { strto::WideSrc::new(s.as_ptr()) };
+    let r = strto::strtod(&src);
+    assert_eq!(r.len, 20_001);
+    assert!(r.value.is_infinite() && r.erange);
+    // SAFETY: 0-terminated vec.
+    let src = unsafe { strto::WideSrc::new(s.as_ptr()) };
+    let (_, _, used, ovf) = strto::strtoint(&src, 10);
+    assert_eq!(used, 20_001);
+    assert!(ovf);
+}

@@ -7,6 +7,11 @@ publish = false
 [package.metadata]
 cargo-fuzz = true
 
+# Standalone package (the root workspace excludes fuzz/); the explicit
+# empty table keeps cargo from adopting an outer workspace when this
+# tree is nested (e.g. a git worktree inside the main checkout).
+[workspace]
+
 [dependencies]
 libfuzzer-sys = "0.4"
 steelc-simdstr = { path = "../simdstr" }
@@ -66,5 +71,11 @@ doc = false
 [[bin]]
 name = "strstr_oracle"
 path = "fuzz_targets/strstr_oracle.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "wcsto"
+path = "fuzz_targets/wcsto.rs"
 test = false
 doc = false

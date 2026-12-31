@@ -31,6 +31,7 @@ mod take_charge;
 mod time;
 mod unistd;
 mod wchar;
+mod wctype;
 
 /// Compiler-contract mem symbols (freestanding only): rustc/LLVM codegen
 /// emits calls to unprefixed memcpy/memset/memmove/memcmp; hosted links

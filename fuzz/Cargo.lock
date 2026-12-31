@@ -106,6 +106,7 @@ version = "0.0.1"
 dependencies = [
  "steelc-alloc",
  "steelc-simdstr",
+ "steelc-sys",
 ]
 
 [[package]]

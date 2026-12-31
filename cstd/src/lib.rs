@@ -26,3 +26,6 @@ pub mod rand;
 pub mod random;
 pub mod sigstr;
 pub mod time;
+pub(crate) mod wctables;
+pub mod wctype;
+pub mod wcwidth;
