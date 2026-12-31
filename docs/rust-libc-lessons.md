@@ -55,6 +55,26 @@ port only from MIT-licensed revisions and say so in the commit.
   "tests later" (this is now the standing rule for the POSIX breadth
   waves).
 
+## Code-level study checkouts (vendor/, gitignored)
+
+`scripts/fetch-rust-libcs.sh` clones relibc, c-ward and origin into
+vendor/ as study material. Porting policy: relibc is MIT — port with
+"parts ported from relibc (MIT)" in the commit; c-ward/origin are
+Apache-2.0/MIT dual — use the MIT option, same attribution rule.
+Mechanics may be ported; their (laxer) security policy never is.
+High-value references found:
+
+- vendor/relibc/src/ld_so/ — a complete Rust dynamic linker (~4.5k
+  lines): TLS module ids, static-TLS-block placement per arch,
+  STT_TLS resolution, Tcb allocation. THE reference for our dlopen
+  TLS phase.
+- vendor/relibc/src/header/spawn/ — posix_spawn attr/file_actions
+  structures and child-side apply order.
+- vendor/relibc/src/header/ifaddrs/ — getifaddrs over netlink.
+- vendor/origin/src/relocate.rs — compact self-relocation ordering.
+- vendor/relibc/src/sync/ — their mutex/cond (informational; musl
+  stays the behavioral oracle).
+
 ## Status of the field (for positioning)
 
 - relibc: active (Jan 2026: rustc+cargo self-hosting on Redox; April
