@@ -473,6 +473,21 @@ fn abi_check() -> i32 {
         "abi-check: musl dynsym coverage {have}/{total} ({:.1}%); missing list: target/abi-missing.txt",
         100.0 * have as f64 / total as f64
     );
+    // Coverage ratchet: the floor only moves up. Update the file in the
+    // same commit that adds symbols; a drop fails ci.
+    let floor_path = "abi/coverage-floor.txt";
+    let floor: usize = std::fs::read_to_string(floor_path)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    if have < floor {
+        eprintln!("abi-check: coverage {have} fell below the ratchet floor {floor} ({floor_path})");
+        return 1;
+    }
+    if have > floor {
+        std::fs::write(floor_path, format!("{have}\n")).ok();
+        eprintln!("abi-check: ratchet floor {floor} -> {have} ({floor_path}; commit it)");
+    }
     eprintln!("abi-check: inventory ok (symbols.rs families all exported)");
     0
 }
