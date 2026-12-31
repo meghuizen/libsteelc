@@ -321,3 +321,42 @@ fn eof_flag_after_short_read() {
     assert_eq!(fr.getc(), EOF);
     unsafe { File::close(f) };
 }
+
+#[test]
+fn file_seek_tell_ungetc_roundtrip() {
+    // A real file via fdopen-style: create in /tmp through sys only.
+    let path = b"/tmp/steelc_stdio_seek_test\0";
+    // SAFETY: NUL-terminated path; O_RDWR|O_CREAT|O_TRUNC.
+    let fd = unsafe { sys::open_at(path.as_ptr(), 0o2 | 0o100 | 0o1000, 0o600) };
+    assert!(fd >= 0, "open: {fd}");
+    let f = file_with_mode(fd, FULL);
+    let fr = unsafe { &mut *f };
+    fr.lock.lock();
+    assert_eq!(fr.write(b"0123456789abcdef"), 16);
+    assert_eq!(fr.tell(), 16, "tell counts unflushed write fill");
+    assert_eq!(fr.seek(4, 0), 0, "SEEK_SET flushes first");
+    let mut b = [0u8; 4];
+    assert_eq!(fr.read(&mut b), 4);
+    assert_eq!(&b, b"4567");
+    assert_eq!(fr.tell(), 8, "tell subtracts buffered read-ahead");
+    // ungetc: push two back, read them in LIFO order.
+    assert!(fr.ungetc(b'Z'));
+    assert!(fr.ungetc(b'Y'));
+    assert_eq!(fr.tell(), 6);
+    assert_eq!(fr.getc(), b'Y' as i32);
+    assert_eq!(fr.getc(), b'Z' as i32);
+    assert_eq!(fr.getc(), b'8' as i32);
+    // SEEK_CUR accounts for read-ahead.
+    assert_eq!(fr.seek(-2, 1), 0);
+    assert_eq!(fr.getc(), b'7' as i32);
+    // SEEK_END.
+    assert_eq!(fr.seek(-1, 2), 0);
+    assert_eq!(fr.getc(), b'f' as i32);
+    assert_eq!(fr.getc(), EOF);
+    assert!(fr.eof());
+    assert!(fr.ungetc(b'Q'), "ungetc at EOF works and clears the flag");
+    assert!(!fr.eof());
+    assert_eq!(fr.getc(), b'Q' as i32);
+    fr.lock.unlock();
+    unsafe { File::close(f) };
+}

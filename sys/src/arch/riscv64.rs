@@ -50,6 +50,8 @@ pub mod nr {
     pub const IOCTL: usize = 29;
     /// pipe2(2)
     pub const PIPE2: usize = 59;
+    /// lseek(2)
+    pub const LSEEK: usize = 62;
     /// futex(2)
     pub const FUTEX: usize = 98;
 }

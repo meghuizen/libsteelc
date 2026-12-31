@@ -36,6 +36,9 @@ pub const NONE: u32 = 2;
 /// C's EOF.
 pub const EOF: i32 = -1;
 
+/// Pushback headroom at the start of the buffer (musl's UNGET).
+const UNGET: usize = 8;
+
 const F_ERR: u32 = 1;
 const F_EOF: u32 = 2;
 const F_INIT: u32 = 4;
@@ -273,7 +276,9 @@ impl File {
         if got == dst.len() || self.cap == 0 {
             return got;
         }
-        // One readv fills the caller's remainder AND our buffer.
+        // One readv fills the caller's remainder AND our buffer. The
+        // buffer part starts at UNGET so pushback always has headroom.
+        let unget = UNGET.min(self.cap);
         let (dst_rest, cap, fd) = (&mut dst[got..], self.cap, self.fd);
         let iov = [
             sys::IoVec {
@@ -281,8 +286,9 @@ impl File {
                 len: dst_rest.len(),
             },
             sys::IoVec {
-                base: self.buf,
-                len: cap,
+                // SAFETY: unget <= cap by construction.
+                base: unsafe { self.buf.add(unget) },
+                len: cap - unget,
             },
         ];
         // SAFETY: both segments are live writable memory of those sizes.
@@ -300,9 +306,62 @@ impl File {
         let r = r as usize;
         let into_dst = r.min(dst_rest.len());
         got += into_dst;
-        self.rpos = 0;
-        self.rend = r - into_dst;
+        self.rpos = unget;
+        self.rend = unget + (r - into_dst);
         got
+    }
+
+    /// ungetc body: push one byte back; the next read returns it first.
+    /// False when there is no room (C guarantees a single byte; we give
+    /// UNGET like musl).
+    pub fn ungetc(&mut self, c: u8) -> bool {
+        if self.cap == 0 {
+            return false;
+        }
+        if self.rpos == self.rend {
+            // Empty window: park the byte just below the UNGET mark.
+            let at = UNGET.min(self.cap) - 1;
+            self.buffer()[at] = c;
+            self.rpos = at;
+            self.rend = at + 1;
+        } else {
+            if self.rpos == 0 {
+                return false;
+            }
+            self.rpos -= 1;
+            let at = self.rpos;
+            self.buffer()[at] = c;
+        }
+        self.flags.fetch_and(!F_EOF, Ordering::Relaxed);
+        true
+    }
+
+    /// fseek body. `whence`: 0 SET, 1 CUR, 2 END (C values).
+    pub fn seek(&mut self, off: i64, whence: i32) -> i32 {
+        if self.flush() != 0 {
+            return -1;
+        }
+        // The fd position is ahead of the logical position by the
+        // buffered read-ahead; fold that into relative seeks.
+        let ahead = (self.rend - self.rpos) as i64;
+        let off = if whence == 1 { off - ahead } else { off };
+        if sys::lseek(self.fd, off, whence) < 0 {
+            return -1;
+        }
+        self.rpos = 0;
+        self.rend = 0;
+        self.flags.fetch_and(!F_EOF, Ordering::Relaxed);
+        0
+    }
+
+    /// ftell body: the logical position (fd position minus buffered
+    /// read-ahead, plus unflushed write fill).
+    pub fn tell(&mut self) -> i64 {
+        let pos = sys::lseek(self.fd, 0, 1);
+        if pos < 0 {
+            return -1;
+        }
+        pos - (self.rend - self.rpos) as i64 + self.wpos as i64
     }
 
     /// fgetc body.

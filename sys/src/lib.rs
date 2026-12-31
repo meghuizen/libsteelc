@@ -571,3 +571,29 @@ pub fn pipe2(extra_flags: usize) -> Result<(i32, i32), isize> {
         Err(r)
     }
 }
+
+/// lseek(2). whence: 0 SET, 1 CUR, 2 END. Returns offset or -errno.
+pub fn lseek(fd: i32, off: i64, whence: i32) -> i64 {
+    // SAFETY: pure fd operation.
+    unsafe { arch::syscall3(arch::nr::LSEEK, fd as usize, off as usize, whence as usize) as i64 }
+}
+
+/// openat(2) at AT_FDCWD with explicit flags and create mode. Returns fd
+/// or -errno.
+///
+/// # Safety
+/// `path` is NUL-terminated.
+pub unsafe fn open_at(path: *const u8, flags: usize, mode: usize) -> i32 {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::OPENAT,
+            -100isize as usize,
+            path as usize,
+            flags,
+            mode,
+            0,
+            0,
+        ) as i32
+    }
+}

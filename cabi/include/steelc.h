@@ -170,6 +170,30 @@ void steelc_funlockfile(steelc_FILE *f);
  * the ring is full (lossless backpressure, never dropped output). */
 int steelc_stdio_async(steelc_FILE *f, unsigned long ring_bytes);
 
+#include <stdarg.h>
+/* printf family. %n is rejected by design (see SECURITY.md); %Lf is
+ * TODO phase E. Floats are exactly rounded (half-even). */
+int steelc_printf(const char *fmt, ...);
+int steelc_fprintf(steelc_FILE *f, const char *fmt, ...);
+int steelc_sprintf(char *s, const char *fmt, ...);
+int steelc_snprintf(char *s, unsigned long n, const char *fmt, ...);
+int steelc_vfprintf(steelc_FILE *f, const char *fmt, va_list ap);
+int steelc_vsnprintf(char *s, unsigned long n, const char *fmt, va_list ap);
+int steelc_scanf(const char *fmt, ...);
+int steelc_fscanf(steelc_FILE *f, const char *fmt, ...);
+int steelc_sscanf(const char *s, const char *fmt, ...);
+int steelc_vfscanf(steelc_FILE *f, const char *fmt, va_list ap);
+int steelc_vsscanf(const char *s, const char *fmt, va_list ap);
+
+steelc_FILE *steelc_fopen(const char *path, const char *mode);
+int steelc_ungetc(int c, steelc_FILE *f);
+int steelc_fseek(steelc_FILE *f, long off, int whence);
+long steelc_ftell(steelc_FILE *f);
+void steelc_rewind(steelc_FILE *f);
+#define STEELC_SEEK_SET 0
+#define STEELC_SEEK_CUR 1
+#define STEELC_SEEK_END 2
+
 /* string family (steelc-simdstr) */
 void *steelc_memcpy(void *dst, const void *src, size_t n);
 void *steelc_memset(void *dst, int c, size_t n);

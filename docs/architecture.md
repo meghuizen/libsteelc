@@ -23,7 +23,11 @@ package, never part of libc.so.
   Multi-process: one flush is one write(2) ending on a newline boundary
   for line-buffered streams, so kernel pipe atomicity (<= PIPE_BUF)
   keeps parallel writers' lines intact, and the atfork prepare hook
-  flushes so children never duplicate buffered bytes.
+  flushes so children never duplicate buffered bytes. The printf engine
+  formats floats exactly (base-1e9 big-limb expansion, half-even) and
+  rejects %n by design; scanf mirrors it. Both parsers are fuzzed
+  (fuzz/printf_format, fuzz/scanf_format) and the hosted smoke test uses
+  the host libc as a byte-for-byte printf oracle.
 - Per-arch asm only in rt/asm and sys (start, setjmp/longjmp, syscall stubs).
 - No Rust panic/unwind across the C boundary; panic = abort.
 - unsafe only at the edges (sys, rt, cabi, simdstr/lanes); core logic is safe.

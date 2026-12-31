@@ -3,6 +3,8 @@
  * `cargo xtask dist` — not a substitute for libc-test (phase 1). */
 #include <steelc.h>
 #include <stdint.h>
+#include <string.h>
+#include <stdio.h>
 
 static int fail(int code) { return code; }
 
@@ -50,5 +52,46 @@ int main(void) {
     if (steelc_strlen(src) != sizeof src - 1) return fail(14);
     if (steelc_memchr(src, 'k', sizeof src) != src + 10) return fail(15);
     if (steelc_memchr(src, 'q', sizeof src)) return fail(16);
+
+    /* printf family: the host libc is the oracle — identical output for
+     * a case table covering ints, strings, floats, padding, %g/%e/%a. */
+    {
+        char ours[256], host[256];
+#define CMP(...) \
+        do { \
+            int sn = steelc_snprintf(ours, sizeof ours, __VA_ARGS__); \
+            int hn = snprintf(host, sizeof host, __VA_ARGS__); \
+            if (sn != hn || strcmp(ours, host)) { \
+                fprintf(stderr, "printf oracle: fmt %s\n  ours(%d): %s\n  host(%d): %s\n", \
+                        #__VA_ARGS__, sn, ours, hn, host); \
+                return fail(17); \
+            } \
+        } while (0)
+        CMP("%d|%i|%u", 42, -42, 4294967295u);
+        CMP("%5d|%-5d|%05d|%+d|% d", 42, 42, 42, 7, 7);
+        CMP("%8.5d|%.0d|", 42, 0);
+        CMP("%x|%X|%#x|%#X|%o|%#o", 0xbeef, 0xbeef, 0xbeef, 0xbeef, 8, 8);
+        CMP("%ld|%lld|%zu", 123456789L, -9223372036854775807LL - 1, (size_t)77);
+        CMP("%hhd|%hd", 300, 70000);
+        CMP("%c%c|%s|%10s|%-10s|%.3s|", 'h', 'i', "hello", "hi", "hi", "hello");
+        CMP("%*d|%-*d|%.*d", 6, 42, 6, 42, 4, 42);
+        CMP("%f|%.0f|%.2f|%.10f", 1.5, 2.5, 3.14159, 0.1);
+        CMP("%.20f", 0.1);
+        CMP("%f", 1e20);
+        CMP("%e|%.3e|%.0e|%E", 0.0, 1234.5678, 9.99, 12345.0);
+        CMP("%g|%g|%g|%g|%.3g|%#g", 0.0001, 0.00001, 123456.0, 1234567.0,
+            0.0001234567, 100.0);
+        CMP("%a|%a|%A|%.1a", 1.0, 1.5, 255.5, 1.03125);
+        CMP("%08.2f|%10.2f|%-10.2f|", -1.5, 1.5, 1.5);
+        CMP("%f %f %F", 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0);
+#undef CMP
+        /* sscanf round trip */
+        int a = 0, b = 0;
+        double d = 0;
+        char w[16];
+        if (steelc_sscanf("42 -17 3.5 word", "%d %d %lf %15s", &a, &b, &d, w) != 4)
+            return fail(18);
+        if (a != 42 || b != -17 || d != 3.5 || strcmp(w, "word")) return fail(19);
+    }
     return 0;
 }

@@ -11,10 +11,17 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 steelc-simdstr = { path = "../simdstr" }
 steelc-alloc = { path = "../alloc" }
+steelc-stdio = { path = "../stdio" }
 
 [[bin]]
 name = "printf_format"
 path = "fuzz_targets/printf_format.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "scanf_format"
+path = "fuzz_targets/scanf_format.rs"
 test = false
 doc = false
 

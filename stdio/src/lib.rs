@@ -19,14 +19,17 @@
 //! no pointer arithmetic on payload paths); stream buffers and rings are
 //! wiped before their memory is released; no environment knobs.
 //!
-//! TODO phase D: printf/scanf family (own formatting engine + same-day
-//! fuzz target), fopen (path + mode parsing), ungetc, fseek/ftell on
-//! seekable fds, wide-char streams.
+//! Phase D delivered: printf engine (exact big-limb float formatting,
+//! %n rejected), scanf engine, fopen/ungetc/fseek/ftell. TODO phase E:
+//! exact strtod rounding for scanf floats, %Lf long double, wide-char
+//! streams, fmemopen/open_memstream.
 #![no_std]
 
 pub mod file;
+pub mod fmt;
 pub mod lock;
 pub mod ring;
+pub mod scan;
 
 pub use file::{flush_all, File, DEFAULT_BUF, EOF, FULL, LINE, NONE};
 

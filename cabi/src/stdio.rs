@@ -1,8 +1,8 @@
 //! stdio delegation. Interim steelc_ prefix like the rest of cabi.
 //! stdin/stdout/stderr are const pointer objects (musl shape).
 
-use core::sync::atomic::AtomicU32;
 use steelc_stdio::{file, File, EOF};
+use steelc_sys as sys;
 
 /// FILE* object symbol wrapper (const pointer, like musl's `stdin`).
 #[repr(transparent)]
@@ -321,9 +321,334 @@ pub unsafe extern "C" fn steelc_stdio_async(f: *mut File, ring_bytes: usize) -> 
     r
 }
 
-const _: () = {
-    // The lock must stay first so a futureless flockfile ABI shim could
-    // alias it; cheap layout guard.
-    assert!(core::mem::offset_of!(File, lock) == 0);
-    let _ = AtomicU32::new(0);
-};
+const _: () = assert!(core::mem::offset_of!(File, lock) == 0);
+
+// ---- printf / scanf families ----
+
+use core::ffi::VaList;
+use steelc_stdio::fmt::{self as sfmt, Args, Sink};
+use steelc_stdio::scan::{self, ScanArgs, Source};
+
+struct VaArgs<'a, 'b>(&'a mut VaList<'b>);
+impl Args for VaArgs<'_, '_> {
+    fn int(&mut self) -> u64 {
+        // SAFETY: the format string promises an integer here (C contract).
+        unsafe { self.0.next_arg::<u64>() }
+    }
+    fn float(&mut self) -> f64 {
+        // SAFETY: as above, a double.
+        unsafe { self.0.next_arg::<f64>() }
+    }
+    fn ptr(&mut self) -> usize {
+        // SAFETY: as above, a pointer.
+        unsafe { self.0.next_arg::<usize>() }
+    }
+}
+
+impl ScanArgs for VaArgs<'_, '_> {
+    fn ptr(&mut self) -> Option<*mut u8> {
+        // SAFETY: the format string promises a destination pointer.
+        Some(unsafe { self.0.next_arg::<usize>() } as *mut u8)
+    }
+}
+
+/// Sink into a locked FILE.
+struct FileSink<'a>(&'a mut File);
+impl Sink for FileSink<'_> {
+    fn put(&mut self, s: &[u8]) -> bool {
+        self.0.write(s) == s.len()
+    }
+}
+
+/// Bounded buffer sink (snprintf): copies up to cap bytes, keeps
+/// counting beyond (C returns the would-be length).
+struct BufSink {
+    dst: *mut u8,
+    cap: usize,
+    at: usize,
+}
+impl Sink for BufSink {
+    fn put(&mut self, s: &[u8]) -> bool {
+        let room = self.cap.saturating_sub(self.at);
+        let n = room.min(s.len());
+        if n > 0 {
+            // SAFETY: dst has cap bytes (C contract); at + n <= cap.
+            unsafe {
+                core::ptr::copy_nonoverlapping(s.as_ptr(), self.dst.add(self.at), n);
+            }
+        }
+        self.at += s.len();
+        true
+    }
+}
+
+fn to_c_count(n: Option<usize>) -> i32 {
+    match n {
+        Some(n) if n <= i32::MAX as usize => n as i32,
+        _ => -1,
+    }
+}
+
+fn cstr_len(s: *const u8) -> usize {
+    // SAFETY: C contract — NUL-terminated.
+    unsafe { crate::string::steelc_strlen(s) }
+}
+
+/// # Safety
+/// C contract of vfprintf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_vfprintf(f: *mut File, fmt: *const u8, mut ap: VaList) -> i32 {
+    ensure();
+    // SAFETY: caller contract.
+    let (fmt, f) = unsafe { (core::slice::from_raw_parts(fmt, cstr_len(fmt)), &mut *f) };
+    f.lock.lock();
+    let r = sfmt::format(fmt, &mut VaArgs(&mut ap), &mut FileSink(f));
+    f.lock.unlock();
+    to_c_count(r)
+}
+
+/// # Safety
+/// C contract of fprintf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_fprintf(f: *mut File, fmt: *const u8, ap: ...) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_vfprintf(f, fmt, ap) }
+}
+
+/// # Safety
+/// C contract of printf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_printf(fmt: *const u8, ap: ...) -> i32 {
+    // SAFETY: caller contract; stdout is open.
+    unsafe { steelc_vfprintf(steelc_stdout.0, fmt, ap) }
+}
+
+/// # Safety
+/// C contract of vsnprintf (`s` has room for `n` bytes; NUL always
+/// written when n > 0).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_vsnprintf(
+    s: *mut u8,
+    n: usize,
+    fmt: *const u8,
+    mut ap: VaList,
+) -> i32 {
+    // SAFETY: caller contract.
+    let fmt = unsafe { core::slice::from_raw_parts(fmt, cstr_len(fmt)) };
+    let mut sink = BufSink {
+        dst: s,
+        cap: n.saturating_sub(1),
+        at: 0,
+    };
+    let r = sfmt::format(fmt, &mut VaArgs(&mut ap), &mut sink);
+    if n > 0 {
+        // SAFETY: caller contract — room for n bytes.
+        unsafe { s.add(sink.at.min(n - 1)).write(0) };
+    }
+    to_c_count(r)
+}
+
+/// # Safety
+/// C contract of snprintf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_snprintf(s: *mut u8, n: usize, fmt: *const u8, ap: ...) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_vsnprintf(s, n, fmt, ap) }
+}
+
+/// # Safety
+/// C contract of sprintf (unbounded destination — prefer snprintf).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_sprintf(s: *mut u8, fmt: *const u8, ap: ...) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_vsnprintf(s, usize::MAX, fmt, ap) }
+}
+
+/// FILE-backed scan source (lock held by the caller).
+struct FileSource<'a>(&'a mut File);
+impl Source for FileSource<'_> {
+    fn next(&mut self) -> Option<u8> {
+        match self.0.getc() {
+            EOF => None,
+            c => Some(c as u8),
+        }
+    }
+    fn unget(&mut self, b: u8) {
+        self.0.ungetc(b);
+    }
+}
+
+/// String-backed scan source (sscanf).
+struct StrSource {
+    p: *const u8,
+    at: usize,
+}
+impl Source for StrSource {
+    fn next(&mut self) -> Option<u8> {
+        // SAFETY: C contract — NUL-terminated string.
+        let b = unsafe { *self.p.add(self.at) };
+        if b == 0 {
+            None
+        } else {
+            self.at += 1;
+            Some(b)
+        }
+    }
+    fn unget(&mut self, _b: u8) {
+        self.at -= 1;
+    }
+}
+
+/// # Safety
+/// C contract of vfscanf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_vfscanf(f: *mut File, fmt: *const u8, mut ap: VaList) -> i32 {
+    ensure();
+    // SAFETY: caller contract.
+    let (fmt, f) = unsafe { (core::slice::from_raw_parts(fmt, cstr_len(fmt)), &mut *f) };
+    f.lock.lock();
+    let r = scan::scan(fmt, &mut FileSource(f), &mut VaArgs(&mut ap));
+    f.lock.unlock();
+    r.unwrap_or(EOF)
+}
+
+/// # Safety
+/// C contract of fscanf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_fscanf(f: *mut File, fmt: *const u8, ap: ...) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_vfscanf(f, fmt, ap) }
+}
+
+/// # Safety
+/// C contract of scanf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_scanf(fmt: *const u8, ap: ...) -> i32 {
+    // SAFETY: caller contract; stdin is open.
+    unsafe { steelc_vfscanf(steelc_stdin.0, fmt, ap) }
+}
+
+/// # Safety
+/// C contract of vsscanf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_vsscanf(s: *const u8, fmt: *const u8, mut ap: VaList) -> i32 {
+    // SAFETY: caller contract.
+    let fmt = unsafe { core::slice::from_raw_parts(fmt, cstr_len(fmt)) };
+    let mut src = StrSource { p: s, at: 0 };
+    scan::scan(fmt, &mut src, &mut VaArgs(&mut ap)).unwrap_or(EOF)
+}
+
+/// # Safety
+/// C contract of sscanf.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_sscanf(s: *const u8, fmt: *const u8, ap: ...) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_vsscanf(s, fmt, ap) }
+}
+
+// ---- fopen / seek / ungetc ----
+
+/// # Safety
+/// C contract of fopen (path and mode NUL-terminated).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_fopen(path: *const u8, mode: *const u8) -> *mut File {
+    ensure();
+    if path.is_null() || mode.is_null() {
+        return core::ptr::null_mut();
+    }
+    const RDONLY: usize = 0;
+    const WRONLY: usize = 1;
+    const RDWR: usize = 2;
+    const CREAT: usize = 0o100;
+    const TRUNC: usize = 0o1000;
+    const APPEND: usize = 0o2000;
+    const EXCL: usize = 0o200;
+    const CLOEXEC: usize = 0o2000000;
+    // SAFETY: caller contract.
+    let first = unsafe { *mode };
+    let mut flags = match first {
+        b'r' => RDONLY,
+        b'w' => WRONLY | CREAT | TRUNC,
+        b'a' => WRONLY | CREAT | APPEND,
+        _ => return core::ptr::null_mut(),
+    };
+    let mut k = 1usize;
+    // SAFETY: caller contract (NUL-terminated).
+    while unsafe { *mode.add(k) } != 0 && k < 7 {
+        // SAFETY: as above.
+        match unsafe { *mode.add(k) } {
+            b'+' => flags = (flags & !3) | RDWR,
+            b'e' => flags |= CLOEXEC,
+            b'x' => flags |= EXCL,
+            b'b' => {}
+            _ => {}
+        }
+        k += 1;
+    }
+    // SAFETY: caller contract.
+    let fd = unsafe { sys::open_at(path, flags, 0o666) };
+    if fd < 0 {
+        return core::ptr::null_mut();
+    }
+    File::open(fd, steelc_stdio::FULL)
+}
+
+/// # Safety
+/// C contract of ungetc.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_ungetc(c: i32, f: *mut File) -> i32 {
+    if c == EOF {
+        return EOF;
+    }
+    ensure();
+    // SAFETY: caller contract.
+    let f = unsafe { &mut *f };
+    f.lock.lock();
+    let ok = f.ungetc(c as u8);
+    f.lock.unlock();
+    if ok {
+        c & 0xff
+    } else {
+        EOF
+    }
+}
+
+/// # Safety
+/// C contract of fseek (whence: 0 SET, 1 CUR, 2 END).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_fseek(f: *mut File, off: i64, whence: i32) -> i32 {
+    ensure();
+    if !(0..=2).contains(&whence) {
+        return -1;
+    }
+    // SAFETY: caller contract.
+    let f = unsafe { &mut *f };
+    f.lock.lock();
+    let r = f.seek(off, whence);
+    f.lock.unlock();
+    r
+}
+
+/// # Safety
+/// C contract of ftell.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_ftell(f: *mut File) -> i64 {
+    ensure();
+    // SAFETY: caller contract.
+    let f = unsafe { &mut *f };
+    f.lock.lock();
+    let r = f.tell();
+    f.lock.unlock();
+    r
+}
+
+/// # Safety
+/// C contract of rewind.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_rewind(f: *mut File) {
+    // SAFETY: caller contract.
+    let f2 = unsafe { &mut *f };
+    // SAFETY: as above.
+    unsafe { steelc_fseek(f, 0, 0) };
+    f2.clearerr();
+}
