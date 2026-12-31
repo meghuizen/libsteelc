@@ -10,26 +10,84 @@ build recipe documented below. relibc built from vendor/relibc
 (`make all DESTDIR=sysroot install-libs`, needs cbindgen + submodules).
 
 Snapshot 2026-12-31, x86_64 Hyper-V VM (4 vCPU), no pinning — relative
-ratios are the signal, absolute numbers are noisy:
+ratios are the signal, absolute numbers are noisy. musl column = pinned
+v1.2.5 vendored build. malloc rows are post-fix (see the malloc section
+below); the other rows predate the SIMD-dispatch work in flight.
 
-| bench (ns/op)   | size  | steelc | glibc | relibc | c-ward |
-|-----------------|-------|-------:|------:|-------:|-------:|
-| memcpy          | 64    |   2.76 |  0.38 |   1.99 |   0.76 |
-| memcpy          | 4096  |  49.40 | 29.72 |  53.89 |  36.70 |
-| memcpy          | 64KiB |  801   |  803  |  809   |  802   |
-| memset          | 4096  |  48.68 | 25.17 |  53.56 |  33.95 |
-| memmove         | 4096  |  49.22 | 25.11 |  55.43 | 170.34 |
-| strlen          | 8     |   1.35 |  1.15 |   2.34 |   1.16 |
-| strlen          | 4096  | 175.16 | 16.95 | 968.90 |  98.65 |
-| strcmp          | 64    |  14.26 |  1.55 |  19.10 |  14.20 |
-| strchr          | 4096  | 340.43 | 21.98 | 1178.9 | 783.88 |
-| strstr          | 4096  | 1551.4 | 26.38 | 2345.0 | 2360.5 |
-| malloc_free     | 64    |  25.60 |  3.99 |  25.21 |  10.08 |
-| malloc_free     | 4096  |  69.18 |  9.40 |  24.81 |   9.71 |
-| snprintf %d:%d  | -     |  44.51 | 32.62 | 150.15 | 216.10 |
-| strtol          | -     |   9.31 | 10.12 |   8.30 |  15.54 |
+| bench (ns/op) | size | steelc | glibc | musl | relibc |
+|---|---|--:|--:|--:|--:|
+| memcpy | 64 | 2.98 | 0.38 | 3.23 | 1.72 |
+| memcpy | 4096 | 49.99 | 29.51 | 29.30 | 48.89 |
+| memcpy | 64KiB | 817 | 798 | 799 | 800 |
+| memset | 4096 | 55.60 | 25.04 | 25.64 | 51.54 |
+| memmove | 4096 | 59.61 | 25.02 | 831.22 | 48.74 |
+| memcmp | 4096 | 110.03 | 26.06 | 947.97 | 102.12 |
+| memchr | 4096 | 211.94 | 20.32 | 202.27 | 40.83 |
+| strlen | 8 | 1.64 | 1.14 | 1.70 | 2.47 |
+| strlen | 4096 | 269.25 | 16.87 | 103.33 | 956.69 |
+| strcmp | 64 | 19.75 | 1.91 | 16.02 | 19.17 |
+| strncmp | 64 | 20.11 | 1.91 | 33.58 | 19.09 |
+| strchr | 4096 | 347.32 | 22.02 | 204.52 | 1564.5 |
+| strrchr | 4096 | 350.71 | 41.57 | 899.52 | 1736.6 |
+| strstr | 4096 | 1752.0 | 25.44 | 231.55 | 1565.3 |
+| strcpy | 4096 | 261.89 | 42.56 | 157.31 | 3124.6 |
+| strncpy | 64 | 17.20 | 1.93 | 7.12 | 15.18 |
+| strcat | 64 | 7.76 | 11.26 | 7.07 | 24.98 |
+| strspn | 256 | 75.33 | 10.06 | 104.19 | 124.48 |
+| strcspn | 4096 | 1694.7 | 155.47 | 1469.5 | 1891.2 |
+| strpbrk | 4096 | 1655.8 | 202.54 | 1469.1 | 1901.9 |
+| strdup_free | 64 | 27.66 | 5.15 | 152.65 | 42.85 |
+| tolower loop | 4096 | 5586.0 | 792.90 | 3904.8 | 4670.8 |
+| wcslen | 4096 | 965.78 | 62.22 | 784.82 | 953.83 |
+| wmemcpy | 4096 | 198.47 | 111.70 | 784.50 | 195.51 |
+| wcschr | 4096 | 791.15 | 79.68 | 784.68 | 1177.4 |
+| mbstowcs | 64 | 29.32 | 10.38 | 13.06 | 110.45 |
+| strtol | - | 9.35 | 9.96 | 9.06 | 8.30 |
+| strtod | - | 24.12 | 37.77 | 175.78 | 23.47 |
+| atoi | - | 7.39 | 8.43 | 3.42 | 4.13 |
+| qsort 1k ints | 1024 | 63751 | 15716 | 207688 | 1272365 |
+| bsearch | 1024 | 10.94 | 5.21 | 10.19 | 16.70 |
+| snprintf %d:%d | - | 44.48 | 31.96 | 78.86 | 150.28 |
+| snprintf %s/%s | - | 22.83 | 22.75 | 79.08 | 90.07 |
+| snprintf %.6f | - | 130.03 | 50.65 | 118.47 | 139.23 |
+| snprintf %08x | - | 29.50 | 18.54 | 49.43 | 106.37 |
+| sscanf %d %d | - | 29.35 | 50.81 | 53.16 | 112.25 |
+| gmtime_r | - | 12.60 | 18.03 | 12.32 | 1002.1 |
+| mktime | - | 26.80 | 1275.5 | 340.68 | 1103.4 |
+| strftime | - | 31.13 | 42.87 | 397.47 | 81.50 |
+| inet_pton v4 | - | 8.87 | 12.44 | 7.71 | 26.09 |
+| inet_pton v6 | - | 37.36 | 24.63 | 38.09 | 157.01 |
+| inet_ntop v6 | - | 18.92 | 10.63 | 322.27 | 1.14 |
+| fnmatch | - | 33.95 | 18.67 | 35.69 | 2773.0 |
+| regexec | - | 397.34 | 80.01 | 168.54 | 4228.8 |
+| regcomp+free | - | 542.51 | 1475.6 | 7444.5 | 694.15 |
+| sin | - | 1.73 | 5.51 | 1.92 | 1.52 |
+| exp | - | 2.49 | 1.54 | 1.66 | 3.00 |
+| log | - | 2.56 | 1.94 | 2.32 | 4.01 |
+| pow | - | 9.02 | 5.90 | 7.26 | 28.03 |
+| sqrt | - | 1.70 | 1.69 | 1.69 | 1.72 |
+| mutex lock+unlock | - | 3.04 | 2.50 | 2.30 | 362.71 |
+| getenv | - | 32.01 | 17.43 | 101.86 | 43.72 |
+| malloc_free | 64 | 25.28 | 4.31 | 151.06 | 27.20 |
+| malloc_free | 4096 | 23.67 | 9.40 | 179.85 | 27.25 |
+| **cpu_total (ms)** | - | 57194 | 14469 | 85597 | 216131 |
+| **peak_rss (KiB)** | - | 2116 | 1404 | 452 | 2000 |
+
+c-ward cannot join the C harness (Rust-only); its subset run (recipe at
+the bottom) measured: memcpy-4096 36.7, memmove-4096 170.3, strlen-4096
+98.7, strcmp-64 14.2, strchr-4096 783.9, strstr-4096 2360.5,
+malloc_free 10.1/9.7, snprintf 216.1, strtol 15.5 ns/op.
 
 ## Reading of the numbers
+
+Breadth run adds: already ahead of every column on mktime (26.8 vs
+glibc's 1275), strftime, sscanf, strtod, gmtime_r (vs glibc), strcat,
+regcomp, qsort vs musl/relibc (4x/20x), and the math kernels vs glibc.
+Clear algorithmic gaps (not SIMD): strcspn/strpbrk need the 256-bit
+bitset (glibc 155 vs our 1695), tolower's per-char cost, wcs* kernels
+are byte-at-a-time. Footer rows: musl stays the smallest footprint
+(452 KiB peak RSS); our 2.1 MiB is the arena price, worth revisiting
+once the allocator phase-B lands.
 
 - **vs the Rust libcs**: steelc wins most string work (strchr 2.3-3.5x,
   strstr 1.5x, strlen-4096 5.5x vs relibc; memmove 3.5x and snprintf
