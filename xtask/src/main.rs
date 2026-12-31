@@ -11,6 +11,7 @@ fn main() {
         "check" => check(),
         "test" => test(rest),
         "abi-check" => abi_check(),
+        "gen-abi" => gen_abi(),
         "dist" => dist(rest),
         "smoke" => todo_stage(
             "smoke: busybox/zlib/sqlite + TLS (OpenSSL, rustls, X25519+ML-KEM) (phase 2+)",
@@ -31,7 +32,7 @@ fn main() {
 
 fn help() {
     eprintln!(
-        "cargo xtask <check|test [--fast]|abi-check|dist|smoke|bench|fuzz|libc-test|ci [--quick|--full]>"
+        "cargo xtask <check|test [--fast]|abi-check|gen-abi|dist|smoke|bench|fuzz|libc-test|ci [--quick|--full]>"
     );
     eprintln!("Tiers: check = seconds (save), test --fast = <1 min (commit), ci --quick = PR, ci --full = nightly.");
 }
@@ -336,9 +337,179 @@ fn host_triple() -> String {
         .expect("host triple in rustc -vV")
 }
 
+/// The checked-in authoritative symbol list for an arch (from `gen-abi`).
+fn musl_symbols_path(arch: &str) -> String {
+    format!("abi/musl-symbols/{arch}.txt")
+}
+
+/// Parse a gen-abi symbol list: `<nm type> <name>` per line, '#' comments.
+fn read_symbol_list(path: &str) -> Option<Vec<(char, String)>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut it = line.split_whitespace();
+        let ty = it.next()?.chars().next()?;
+        let name = it.next()?.to_string();
+        out.push((ty, name));
+    }
+    Some(out)
+}
+
+/// Our take-charge export set: defined global symbols of dist's libc.a.
+fn libc_a_exports(triple: &str) -> Option<std::collections::BTreeSet<String>> {
+    let lib = format!("dist/{triple}/lib/libc.a");
+    if !std::path::Path::new(&lib).is_file() {
+        return None;
+    }
+    let out = Command::new("nm")
+        .args(["-g", "--defined-only", &lib])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut set = std::collections::BTreeSet::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if let Some(name) = line.split_whitespace().nth(2) {
+            set.insert(name.to_string());
+        }
+    }
+    Some(set)
+}
+
+/// abi-check: two gates plus a metric. First, every symbol in
+/// abi/src/symbols.rs (the implemented inventory) must actually be
+/// exported by the take-charge libc.a — the inventory is a promise, not
+/// an aspiration. Second, coverage against the authoritative musl dynsym
+/// list (gen-abi) is reported, with the missing set written to
+/// target/abi-missing.txt; not yet a failure — the ratchet to 100% is
+/// the phase 1 gate. Needs dist's libc.a; without it only a notice is
+/// printed.
 fn abi_check() -> i32 {
-    eprintln!("== abi-check: diff symbols+layouts against headers/musl (scripts/fetch-musl.sh)");
-    eprintln!("TODO phase 1: verify::symbol_coverage + layout diff; fails on any deviation.");
+    let triple = host_triple();
+    let arch = musl_arch(&triple);
+    eprintln!("== abi-check");
+    let Some(exports) = libc_a_exports(&triple) else {
+        eprintln!("abi-check: dist/{triple}/lib/libc.a missing; run `cargo xtask dist` (coverage skipped)");
+        return 0;
+    };
+    // Gate 1: inventory ⊆ exports. symbols.rs is data-only (contract
+    // crate); its string literals are exactly the inventory names.
+    let inv_src = std::fs::read_to_string("abi/src/symbols.rs").expect("abi/src/symbols.rs");
+    let mut missing_inv = Vec::new();
+    for (i, _) in inv_src.match_indices('"') {
+        // take alternating open quotes
+        let rest = &inv_src[i + 1..];
+        if let Some(end) = rest.find('"') {
+            let name = &rest[..end];
+            if !name.is_empty()
+                && !name.contains(' ')
+                && !exports.contains(name)
+                && !missing_inv.contains(&name.to_string())
+            {
+                missing_inv.push(name.to_string());
+            }
+        }
+    }
+    // match_indices visits closing quotes too; dedup handled above, and a
+    // closing-quote "name" is the text BETWEEN two entries (", ") which
+    // contains a space or is empty — filtered out.
+    if !missing_inv.is_empty() {
+        eprintln!("abi-check: inventory symbols not exported by libc.a:");
+        for n in &missing_inv {
+            eprintln!("  {n}");
+        }
+        return 1;
+    }
+    // Gate 2 (metric): coverage of the real musl dynsym.
+    let list_path = musl_symbols_path(arch);
+    let Some(list) = read_symbol_list(&list_path) else {
+        eprintln!("abi-check: {list_path} missing; run `cargo xtask gen-abi` (coverage skipped)");
+        return 0;
+    };
+    let total = list.len();
+    let mut missing = Vec::new();
+    for (ty, name) in &list {
+        if !exports.contains(name) {
+            missing.push(format!("{ty} {name}"));
+        }
+    }
+    let have = total - missing.len();
+    std::fs::create_dir_all("target").ok();
+    std::fs::write("target/abi-missing.txt", missing.join("\n") + "\n").ok();
+    eprintln!(
+        "abi-check: musl dynsym coverage {have}/{total} ({:.1}%); missing list: target/abi-missing.txt",
+        100.0 * have as f64 / total as f64
+    );
+    eprintln!("abi-check: inventory ok (symbols.rs families all exported)");
+    0
+}
+
+/// Build the real musl (from the pinned headers/musl clone) as the ABI
+/// oracle — cached under target/musl-build/<arch> — and regenerate the
+/// checked-in authoritative dynsym list abi/musl-symbols/<arch>.txt from
+/// its libc.so. The list is committed so abi-check works on any checkout.
+fn gen_abi() -> i32 {
+    let triple = host_triple();
+    let arch = musl_arch(&triple);
+    if !std::path::Path::new("headers/musl/configure").is_file() {
+        eprintln!("gen-abi: headers/musl missing; run scripts/fetch-musl.sh");
+        return 1;
+    }
+    let build = format!("target/musl-build/{arch}");
+    let so = format!("{build}/lib/libc.so");
+    if !std::path::Path::new(&so).is_file() {
+        eprintln!("== gen-abi: building real musl (oracle) in {build}");
+        std::fs::create_dir_all(&build).expect("mkdir musl build");
+        let script = format!(
+            "cd {build} && ../../../headers/musl/configure >configure.log 2>&1 && \
+             make -j4 >make.log 2>&1"
+        );
+        let ok = matches!(
+            Command::new("sh").args(["-c", &script]).status(),
+            Ok(s) if s.success()
+        );
+        if !ok || !std::path::Path::new(&so).is_file() {
+            eprintln!("gen-abi: musl build failed; see {build}/configure.log, {build}/make.log");
+            return 1;
+        }
+    }
+    let out = Command::new("nm")
+        .args(["-D", "--defined-only", &so])
+        .output()
+        .expect("nm");
+    if !out.status.success() {
+        eprintln!("gen-abi: nm failed");
+        return 1;
+    }
+    let mut rows: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            let _addr = it.next()?;
+            let ty = it.next()?;
+            let name = it.next()?;
+            Some(format!("{ty} {name}"))
+        })
+        .collect();
+    rows.sort_by(|a, b| a[2..].cmp(&b[2..]));
+    let version = std::fs::read_to_string("headers/musl/VERSION")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let header = format!(
+        "# musl {version} dynamic ABI, arch {arch}: nm -D --defined-only libc.so\n\
+         # of a stock build of the pinned headers/musl clone.\n\
+         # Regenerate with `cargo xtask gen-abi`; abi-check diffs exports against it.\n"
+    );
+    std::fs::create_dir_all("abi/musl-symbols").expect("mkdir");
+    let path = musl_symbols_path(arch);
+    std::fs::write(&path, header + &rows.join("\n") + "\n").expect("write list");
+    eprintln!("gen-abi: {path} ({} symbols)", rows.len());
     0
 }
 
@@ -352,7 +523,7 @@ type Stage = (&'static str, fn() -> i32);
 /// Release-blocking order, cheapest first (fail fast).
 fn ci(rest: &[String]) -> i32 {
     let full = rest.iter().any(|a| a == "--full");
-    let stages: &[Stage] = &[("check", check as fn() -> i32), ("abi-check", abi_check)];
+    let stages: &[Stage] = &[("check", check as fn() -> i32)];
     for (name, f) in stages {
         let c = f();
         if c != 0 {
@@ -370,6 +541,13 @@ fn ci(rest: &[String]) -> i32 {
     let c = dist(&[]);
     if c != 0 {
         eprintln!("ci: stage dist failed");
+        return c;
+    }
+    // After dist: libc.a is fresh, so the inventory gate and the coverage
+    // metric run against what this change actually exports.
+    let c = abi_check();
+    if c != 0 {
+        eprintln!("ci: stage abi-check failed");
         return c;
     }
     // libc-test subset against the take-charge libc.a (upstream suite is
