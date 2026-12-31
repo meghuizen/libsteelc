@@ -271,13 +271,28 @@ pub fn getnameinfo(
                 };
                 blen = n.unwrap_or(0);
                 if af == AF_INET6 && scopeid != 0 && blen > 0 {
-                    // Numeric scope (if_indextoname: TODO phase N4).
+                    // Scope suffix: for link-local addresses the
+                    // interface name via if_indextoname (unless
+                    // NI_NUMERICSCOPE), numeric otherwise or when the
+                    // index no longer resolves (musl).
+                    let mut sbuf = [0u8; 16];
                     let mut num = [0u8; 12];
-                    let nl = itoa(&mut num, scopeid);
-                    if blen + 1 + nl < buf.len() {
+                    let mut scope: &[u8] = &[];
+                    let linklocal = (a16[0] == 0xfe && a16[1] & 0xc0 == 0x80)
+                        || (a16[0] == 0xff && a16[1] & 0x0f == 2);
+                    if flags & ni::NUMERICSCOPE == 0 && linklocal {
+                        if let Ok(n) = steelc_net::ifindex::indextoname(scopeid, &mut sbuf) {
+                            scope = &sbuf[..n];
+                        }
+                    }
+                    if scope.is_empty() {
+                        let nl = itoa(&mut num, scopeid);
+                        scope = &num[..nl];
+                    }
+                    if blen + 1 + scope.len() < buf.len() {
                         buf[blen] = b'%';
-                        buf[blen + 1..blen + 1 + nl].copy_from_slice(&num[..nl]);
-                        blen += 1 + nl;
+                        buf[blen + 1..blen + 1 + scope.len()].copy_from_slice(scope);
+                        blen += 1 + scope.len();
                     }
                 }
                 buf[blen] = 0;

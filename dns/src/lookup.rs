@@ -48,9 +48,10 @@ fn parse_scopeid(s: &[u8]) -> Option<u32> {
 
 /// Parse `name` as an IP literal (musl __lookup_ipliteral): returns 1
 /// and fills `out` on success, 0 when not numeric, EAI_NODATA when the
-/// literal belongs to the wrong family. IPv6 accepts a numeric
-/// `%scopeid` suffix; interface-name scopes need if_nametoindex
-/// (TODO phase N4: netlink interface enumeration) and yield EAI_NONAME.
+/// literal belongs to the wrong family. IPv6 accepts a `%scope` suffix:
+/// numeric scope ids directly; otherwise — for link-local addresses
+/// only (musl's rule) — the suffix is an interface name resolved via
+/// if_nametoindex (steelc-net).
 pub fn ip_literal(name: &[u8], family: i32, out: &mut Address) -> i32 {
     if let Some(a4) = steelc_cstd::inet::aton(name) {
         if family == AF_INET6 {
@@ -80,7 +81,19 @@ pub fn ip_literal(name: &[u8], family: i32, out: &mut Address) -> i32 {
         None => 0,
         Some(s) => match parse_scopeid(s) {
             Some(v) => v,
-            None => return eai::NONAME,
+            None => {
+                // Interface-name scope: meaningful only for link-local
+                // (fe80::/10) and multicast link-local (ffx2::) — musl.
+                let linklocal =
+                    (a6[0] == 0xfe && a6[1] & 0xc0 == 0x80) || (a6[0] == 0xff && a6[1] & 0x0f == 2);
+                if !linklocal {
+                    return eai::NONAME;
+                }
+                match steelc_net::ifindex::nametoindex(s) {
+                    Ok(id) if id != 0 => id,
+                    _ => return eai::NONAME,
+                }
+            }
         },
     };
     *out = Address {
@@ -888,11 +901,46 @@ mod tests {
         assert_eq!(ip_literal(b"::1", AF_INET, &mut a), eai::NODATA);
         assert_eq!(ip_literal(b"fe80::1%4", AF_INET6, &mut a), 1);
         assert_eq!(a.scopeid, 4);
-        assert_eq!(ip_literal(b"fe80::1%eth0", AF_INET6, &mut a), eai::NONAME);
         assert_eq!(ip_literal(b"not an ip", AF_UNSPEC, &mut a), 0);
         // inet_aton legacy forms resolve numerically (musl behavior).
         assert_eq!(ip_literal(b"127.1", AF_UNSPEC, &mut a), 1);
         assert_eq!(&a.addr[..4], &[127, 0, 0, 1]);
+    }
+
+    #[test]
+    fn ipv6_scope_suffixes() {
+        let mut a = Address::default();
+        // Numeric scope ids always work, bounds included.
+        assert_eq!(ip_literal(b"fe80::1%0", AF_INET6, &mut a), 1);
+        assert_eq!(a.scopeid, 0);
+        assert_eq!(ip_literal(b"fe80::1%4294967295", AF_INET6, &mut a), 1);
+        assert_eq!(a.scopeid, u32::MAX);
+        assert_eq!(
+            ip_literal(b"fe80::1%4294967296", AF_INET6, &mut a),
+            eai::NONAME
+        );
+        // Name scopes on a non-link-local address are rejected (musl).
+        assert_eq!(ip_literal(b"2001:db8::1%lo", AF_INET6, &mut a), eai::NONAME);
+        // Nonexistent interface name.
+        assert_eq!(
+            ip_literal(b"fe80::1%steelc-no-such-if0", AF_INET6, &mut a),
+            eai::NONAME
+        );
+        // An empty scope is not a valid name either.
+        assert_eq!(ip_literal(b"fe80::1%", AF_INET6, &mut a), eai::NONAME);
+        // Interface-name scope: resolvable only when the interface
+        // exists; "lo" always does on Linux, but skip gracefully when
+        // the environment cannot answer (e.g. no netlink/ioctl).
+        match steelc_net::ifindex::nametoindex(b"lo") {
+            Ok(id) if id != 0 => {
+                assert_eq!(ip_literal(b"fe80::1%lo", AF_INET6, &mut a), 1);
+                assert_eq!(a.scopeid, id);
+                // Multicast link-local also accepts a name scope.
+                assert_eq!(ip_literal(b"ff02::1%lo", AF_INET6, &mut a), 1);
+                assert_eq!(a.scopeid, id);
+            }
+            _ => eprintln!("skip: if_nametoindex(lo) unavailable in this environment"),
+        }
     }
 
     #[test]

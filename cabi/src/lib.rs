@@ -16,6 +16,7 @@ mod dirent;
 mod errno;
 mod getopt;
 mod glob;
+mod ifaddrs;
 mod math;
 mod netdb;
 pub(crate) mod posix;

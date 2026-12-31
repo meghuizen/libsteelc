@@ -918,6 +918,32 @@ fn smoke() -> i32 {
             return 1;
         }
     }
+    // Interface enumeration smoke: getifaddrs + if_* via netlink -nostdlib.
+    let mut ifs = Command::new("cc");
+    ifs.args([
+        "-std=c99",
+        "-O1",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-nostdinc",
+        "-w",
+    ])
+    .arg(format!("-I{inc}"))
+    .args(["-static", "-nostdlib", "-fPIE", "tests/smoke/ifaddrs.c"])
+    .arg(&lib)
+    .args(["-o", &format!("{out}/ifaddrs")]);
+    if !matches!(ifs.status(), Ok(s) if s.success()) {
+        eprintln!("smoke: ifaddrs build failed");
+        return 1;
+    }
+    eprintln!("== ifaddrs (getifaddrs/if_* over netlink on our libc; expect 42)");
+    match Command::new(format!("{out}/ifaddrs")).status() {
+        Ok(s) if s.code() == Some(42) => {}
+        s => {
+            eprintln!("smoke: ifaddrs failed: {s:?}");
+            return 1;
+        }
+    }
     // Resolver smoke: getaddrinfo against a local DNS stub.
     let code = smoke_resolver(&inc, &lib);
     if code != 0 {

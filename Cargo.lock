@@ -22,6 +22,7 @@ dependencies = [
  "steelc-dns",
  "steelc-galloc",
  "steelc-math",
+ "steelc-net",
  "steelc-regex",
  "steelc-rt",
  "steelc-simdstr",
@@ -49,6 +50,7 @@ version = "0.0.1"
 dependencies = [
  "steelc-alloc",
  "steelc-cstd",
+ "steelc-net",
  "steelc-sys",
 ]
 
@@ -78,6 +80,10 @@ version = "0.0.1"
 [[package]]
 name = "steelc-net"
 version = "0.0.1"
+dependencies = [
+ "steelc-alloc",
+ "steelc-sys",
+]
 
 [[package]]
 name = "steelc-regex"

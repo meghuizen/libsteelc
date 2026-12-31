@@ -30,8 +30,9 @@ hybrid X25519+ML-KEM handshake) is release-blocking.
 
 Targets under `fuzz/fuzz_targets`: printf format parser, strtod, DNS wire
 parser (`dns_parse`), resolv.conf/nsswitch.conf (`resolv_conf`),
-hosts/services (`hosts_parse`), ld.so reloc parser. Corpus lives in the repo;
-`cargo xtask fuzz --budget <min>` runs in CI.
+hosts/services (`hosts_parse`), rtnetlink dump parser + getifaddrs/
+if_nameindex builders (`netlink_parse`), ld.so reloc parser. Corpus lives
+in the repo; `cargo xtask fuzz --budget <min>` runs in CI.
 
 ## DNS resolver threat model
 
@@ -76,6 +77,17 @@ line; unknown modules are skipped — TODO phase N4: optional NSS module
 loading behind an off-by-default build flag, and an nscd protocol
 bridge, so NSS-based distros keep working without steelc loading
 foreign code by default).
+
+Interface enumeration (`net/`, exported as getifaddrs and the if_*
+APIs): the rtnetlink dump parser distrusts every length in the packet
+(an nlmsg/rtattr length that does not fit the receive buffer ends
+parsing — musl trusts `nlmsg_len` past the receive boundary), accepts
+datagrams only from the kernel (sender `nl_pid` 0; musl parses any
+sender), and builds the whole ifaddrs list with a size pass and a fill
+pass over the same immutable buffer, so one allocation holds the list
+and `freeifaddrs` is a single exact free. if_nametoindex/if_indextoname
+use the SIOCGIFINDEX/SIOCGIFNAME ioctls on a throwaway socket (musl's
+approach) — no netlink parse on those paths.
 
 Steelc extensions (test/ops hooks, all read once per lookup from the
 environment by `cabi`, never by the core): `STEELC_RESOLV_CONF`

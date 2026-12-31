@@ -18,6 +18,7 @@ steelc-rt = { path = "../rt" }
 steelc-thread = { path = "../thread" }
 steelc-cstd = { path = "../cstd" }
 steelc-dns = { path = "../dns" }
+steelc-net = { path = "../net" }
 steelc-math = { path = "../math" }
 steelc-stdio = { path = "../stdio" }
 steelc-regex = { path = "../regex" }
