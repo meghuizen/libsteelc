@@ -479,6 +479,21 @@ alias! {
     if_freenameindex => steelc_if_freenameindex;
     _pthread_cleanup_push => _steelc_pthread_cleanup_push;
     _pthread_cleanup_pop => _steelc_pthread_cleanup_pop;
+    tsearch => steelc_tsearch;
+    tfind => steelc_tfind;
+    tdelete => steelc_tdelete;
+    twalk => steelc_twalk;
+    tdestroy => steelc_tdestroy;
+    hcreate => steelc_hcreate;
+    hcreate_r => steelc_hcreate_r;
+    hdestroy => steelc_hdestroy;
+    hdestroy_r => steelc_hdestroy_r;
+    hsearch => steelc_hsearch;
+    hsearch_r => steelc_hsearch_r;
+    lsearch => steelc_lsearch;
+    lfind => steelc_lfind;
+    insque => steelc_insque;
+    remque => steelc_remque;
 }
 
 // fd/fs/event breadth (cabi/src/{fd,fs,event}.rs). pread64-style LFS

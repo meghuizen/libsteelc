@@ -513,6 +513,27 @@ pub const EVENT_FAMILY: &[&str] = &[
 /// POSIX regex.
 pub const REGEX_FAMILY: &[&str] = &["regcomp", "regexec", "regerror", "regfree"];
 
+/// search.h family: AVL tree search (tsearch, musl port), the hash
+/// table (hsearch + GNU _r forms), linear search and the doubly linked
+/// queue. tdestroy is the GNU extension musl also carries.
+pub const SEARCH_FAMILY: &[&str] = &[
+    "tsearch",
+    "tfind",
+    "tdelete",
+    "twalk",
+    "tdestroy",
+    "hcreate",
+    "hcreate_r",
+    "hdestroy",
+    "hdestroy_r",
+    "hsearch",
+    "hsearch_r",
+    "lsearch",
+    "lfind",
+    "insque",
+    "remque",
+];
+
 /// errno.
 pub const ERRNO_FAMILY: &[&str] = &["__errno_location"];
 

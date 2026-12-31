@@ -734,6 +734,10 @@ const LIBC_TEST_SUBSET: &[&str] = &[
     "qsort",
     "random",
     "fnmatch",
+    "search_tsearch",
+    "search_hsearch",
+    "search_insque",
+    "search_lsearch",
     "time",
     // pthread core. No pthread_rwlock functional test exists upstream
     // (rwlock is covered by thread/tests/pthread.rs); pthread_robust and
