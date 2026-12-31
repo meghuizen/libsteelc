@@ -138,6 +138,271 @@ pub unsafe extern "C" fn steelc_wmemset(dst: *mut u32, c: u32, n: usize) -> *mut
     dst
 }
 
+/// # Safety
+/// C contract of wcsnlen.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcsnlen(s: *const u32, n: usize) -> usize {
+    // SAFETY: caller contract.
+    unsafe { wide::wcsnlen(s, n) }
+}
+
+/// # Safety
+/// C contract of wcscat.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcscat(dst: *mut u32, src: *const u32) -> *mut u32 {
+    // SAFETY: caller contract.
+    unsafe { wide::wcscat(dst, src) };
+    dst
+}
+
+/// # Safety
+/// C contract of wcsncat.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcsncat(dst: *mut u32, src: *const u32, n: usize) -> *mut u32 {
+    // SAFETY: caller contract.
+    unsafe { wide::wcsncat(dst, src, n) };
+    dst
+}
+
+/// # Safety
+/// C contract of wcsncpy.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcsncpy(dst: *mut u32, src: *const u32, n: usize) -> *mut u32 {
+    // SAFETY: caller contract.
+    unsafe { wide::wcsncpy(dst, src, n) };
+    dst
+}
+
+/// # Safety
+/// C contract of wcpcpy.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcpcpy(dst: *mut u32, src: *const u32) -> *mut u32 {
+    // SAFETY: caller contract.
+    unsafe { wide::wcpcpy(dst, src) }
+}
+
+/// # Safety
+/// C contract of wcpncpy.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcpncpy(dst: *mut u32, src: *const u32, n: usize) -> *mut u32 {
+    // SAFETY: caller contract.
+    unsafe { wide::wcpncpy(dst, src, n) }
+}
+
+/// # Safety
+/// C contract of wcsspn.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcsspn(s: *const u32, set: *const u32) -> usize {
+    // SAFETY: caller contract.
+    unsafe { wide::wcsspn(s, set) }
+}
+
+/// # Safety
+/// C contract of wcscspn.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcscspn(s: *const u32, set: *const u32) -> usize {
+    // SAFETY: caller contract.
+    unsafe { wide::wcscspn(s, set) }
+}
+
+/// # Safety
+/// C contract of wcspbrk.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcspbrk(s: *const u32, set: *const u32) -> *mut u32 {
+    // SAFETY: caller contract.
+    match unsafe { wide::wcspbrk(s, set) } {
+        // SAFETY: offset inside the string.
+        Some(i) => unsafe { s.add(i).cast_mut() },
+        None => core::ptr::null_mut(),
+    }
+}
+
+/// # Safety
+/// C contract of wcsstr (two-way kernel: O(|h|+|n|) worst case).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcsstr(h: *const u32, n: *const u32) -> *mut u32 {
+    // SAFETY: caller contract.
+    match unsafe { wide::wcsstr(h, n) } {
+        // SAFETY: offset inside the haystack.
+        Some(i) => unsafe { h.add(i).cast_mut() },
+        None => core::ptr::null_mut(),
+    }
+}
+
+/// # Safety
+/// C contract of wcstok (musl semantics, caller state pointer).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcstok(
+    s: *mut u32,
+    sep: *const u32,
+    state: *mut *mut u32,
+) -> *mut u32 {
+    // SAFETY: caller contract.
+    unsafe { wide::wcstok(s, sep, state) }
+}
+
+/// # Safety
+/// C contract of wcsdup (allocates; ENOMEM on failure).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcsdup(s: *const u32) -> *mut u32 {
+    // SAFETY: caller contract.
+    unsafe {
+        let n = wide::wcslen(s);
+        let bytes = (n + 1) * core::mem::size_of::<u32>();
+        let p = steelc_alloc::malloc(bytes).cast::<u32>();
+        if p.is_null() {
+            steelc_rt::errno::set(err::ENOMEM);
+            return core::ptr::null_mut();
+        }
+        core::ptr::copy_nonoverlapping(s, p, n + 1);
+        p
+    }
+}
+
+/// # Safety
+/// C contract of wcscasecmp (towlower fold over musl's tables).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcscasecmp(l: *const u32, r: *const u32) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_cstd::wctype::wcscasecmp(l, r) }
+}
+
+/// # Safety
+/// C contract of wcsncasecmp.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcsncasecmp(l: *const u32, r: *const u32, n: usize) -> i32 {
+    // SAFETY: caller contract.
+    unsafe { steelc_cstd::wctype::wcsncasecmp(l, r, n) }
+}
+
+// --- wide number parsing (musl wcstox model: the shared byte-level
+// parser core scans the wide string through strto::WideSrc; wide
+// whitespace is skipped up front with iswspace like musl) ---
+
+/// Skip wide whitespace, parse from there, and compute musl's endptr:
+/// `t + consumed` after a conversion, the original `s` otherwise.
+///
+/// # Safety
+/// `s` is a 0-terminated wide string; endptr NULL or writable.
+unsafe fn with_wcs<R>(
+    s: *const u32,
+    endptr: *mut *mut u32,
+    f: impl FnOnce(&steelc_stdio::strto::WideSrc) -> (R, usize),
+) -> (R, usize) {
+    // SAFETY: caller contract.
+    unsafe {
+        let ws = steelc_cstd::wctype::wcs_skip_ws(s);
+        let src = steelc_stdio::strto::WideSrc::new(s.add(ws));
+        let (r, used) = f(&src);
+        let consumed = if used == 0 { 0 } else { ws + used };
+        if !endptr.is_null() {
+            *endptr = s.cast_mut().add(consumed);
+        }
+        (r, used)
+    }
+}
+
+/// # Safety
+/// C contract of wcstod.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcstod(s: *const u32, endptr: *mut *mut u32) -> f64 {
+    // SAFETY: caller contract.
+    let ((v, er), used) = unsafe {
+        with_wcs(s, endptr, |src| {
+            let r = steelc_stdio::strto::strtod(src);
+            ((r.value, r.erange), r.len)
+        })
+    };
+    if used == 0 {
+        return 0.0;
+    }
+    if er {
+        steelc_rt::errno::set(err::ERANGE);
+    }
+    v
+}
+
+/// # Safety
+/// C contract of wcstof.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcstof(s: *const u32, endptr: *mut *mut u32) -> f32 {
+    // SAFETY: caller contract.
+    let ((v, er), used) = unsafe {
+        with_wcs(s, endptr, |src| {
+            let r = steelc_stdio::strto::strtof(src);
+            ((r.value, r.erange), r.len)
+        })
+    };
+    if used == 0 {
+        return 0.0;
+    }
+    if er {
+        steelc_rt::errno::set(err::ERANGE);
+    }
+    v as f32
+}
+
+/// # Safety
+/// C contract of wcstol (long == i64 on all steelc targets).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcstol(s: *const u32, endptr: *mut *mut u32, base: i32) -> i64 {
+    if !crate::stdlib::base_ok(base) {
+        if !endptr.is_null() {
+            // SAFETY: caller contract.
+            unsafe { *endptr = s.cast_mut() };
+        }
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let ((v, neg, ovf), _) = unsafe {
+        with_wcs(s, endptr, |src| {
+            let (v, neg, used, ovf) = steelc_stdio::strto::strtoint(src, base as u32);
+            ((v, neg, ovf), used)
+        })
+    };
+    crate::stdlib::clamp_signed(v, neg, ovf)
+}
+
+/// # Safety
+/// C contract of wcstoll.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcstoll(s: *const u32, endptr: *mut *mut u32, base: i32) -> i64 {
+    // SAFETY: caller contract.
+    unsafe { steelc_wcstol(s, endptr, base) }
+}
+
+/// # Safety
+/// C contract of wcstoul.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcstoul(s: *const u32, endptr: *mut *mut u32, base: i32) -> u64 {
+    if !crate::stdlib::base_ok(base) {
+        if !endptr.is_null() {
+            // SAFETY: caller contract.
+            unsafe { *endptr = s.cast_mut() };
+        }
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let ((v, neg, ovf), _) = unsafe {
+        with_wcs(s, endptr, |src| {
+            let (v, neg, used, ovf) = steelc_stdio::strto::strtoint(src, base as u32);
+            ((v, neg, ovf), used)
+        })
+    };
+    crate::stdlib::clamp_unsigned(v, neg, ovf)
+}
+
+/// # Safety
+/// C contract of wcstoull.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_wcstoull(s: *const u32, endptr: *mut *mut u32, base: i32) -> u64 {
+    // SAFETY: caller contract.
+    unsafe { steelc_wcstoul(s, endptr, base) }
+}
+
+// wcstold: long double needs the f80/f128 ABI story first ("%Lf",
+// strtold); TODO phase F together with those.
+
 // --- multibyte ---
 
 /// # Safety

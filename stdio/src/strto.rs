@@ -25,6 +25,104 @@
 use crate::big::expand_raw;
 use crate::pow5::{POW5, POW5_MAX_Q, POW5_MIN_Q};
 
+/// Random-access byte source the parsers scan. The accesses are
+/// effectively sequential with O(1) lookahead, so a streaming source
+/// (like a wide string viewed as bytes) stays O(n) overall. Implemented
+/// by `[u8]` (the C-string path) and `WideSrc` (the wcsto* path); the
+/// parsers above never materialize the input, so arbitrarily long digit
+/// runs cost no memory on either source.
+pub trait ByteSrc {
+    /// Byte at offset `i`, None at/after the end of input.
+    fn at(&self, i: usize) -> Option<u8>;
+    /// Eight consecutive bytes starting at `i` (little-endian), for the
+    /// SWAR digit fast path. None is always a correct answer (the
+    /// callers fall back to the per-byte path).
+    fn read8(&self, i: usize) -> Option<u64> {
+        let _ = i;
+        None
+    }
+}
+
+impl ByteSrc for [u8] {
+    #[inline]
+    fn at(&self, i: usize) -> Option<u8> {
+        self.get(i).copied()
+    }
+    #[inline]
+    fn read8(&self, i: usize) -> Option<u64> {
+        self.get(i..i + 8)
+            .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+    }
+}
+
+impl<const N: usize> ByteSrc for [u8; N] {
+    #[inline]
+    fn at(&self, i: usize) -> Option<u8> {
+        self.as_slice().at(i)
+    }
+    #[inline]
+    fn read8(&self, i: usize) -> Option<u64> {
+        self.as_slice().read8(i)
+    }
+}
+
+/// A 0-terminated wide (wchar_t = u32) string viewed as a byte source —
+/// musl's wcstox model: ASCII passes through, everything else becomes
+/// '@', which can never be part of a number and therefore ends the
+/// numeric token exactly where musl ends it. One byte = one wide char,
+/// so a consumed length maps 1:1 onto wide elements for endptr.
+///
+/// Deviation (documented): musl stores the LOW BYTE of a (signed)
+/// negative wchar_t into its byte buffer; we map every value >= 0x80 to
+/// '@'. This differs only for invalid wide strings containing negative
+/// wchar_t values whose low byte happens to be numeric.
+///
+/// Never reads past the terminator: the probe frontier advances one
+/// element at a time and stops at the first NUL.
+pub struct WideSrc {
+    p: *const u32,
+    /// Elements proven non-NUL (indices < probed are inside the string).
+    probed: core::cell::Cell<usize>,
+    /// Offset of the terminator once seen.
+    end: core::cell::Cell<Option<usize>>,
+}
+
+impl WideSrc {
+    /// # Safety
+    /// `p` points to a 0-terminated u32 string that outlives the source.
+    pub unsafe fn new(p: *const u32) -> Self {
+        WideSrc {
+            p,
+            probed: core::cell::Cell::new(0),
+            end: core::cell::Cell::new(None),
+        }
+    }
+}
+
+impl ByteSrc for WideSrc {
+    fn at(&self, i: usize) -> Option<u8> {
+        if let Some(e) = self.end.get() {
+            if i >= e {
+                return None;
+            }
+        }
+        while self.probed.get() <= i {
+            let k = self.probed.get();
+            // SAFETY: k == 0 or element k-1 was non-NUL, so index k is
+            // still inside the string (at worst its terminator).
+            let v = unsafe { *self.p.add(k) };
+            if v == 0 {
+                self.end.set(Some(k));
+                return None;
+            }
+            self.probed.set(k + 1);
+        }
+        // SAFETY: i < probed, proven non-NUL and inside the string.
+        let v = unsafe { *self.p.add(i) };
+        Some(if v < 128 { v as u8 } else { b'@' })
+    }
+}
+
 /// A parsed decimal: digits[..n] (MSB first, no leading zero), the
 /// exponent of the most significant digit (value = 0.digits * 10^(msd_exp+1)),
 /// and a sticky flag for truncated-away nonzero digits.
@@ -406,13 +504,7 @@ fn parse_8digits(mut v: u64) -> u64 {
     (v1.wrapping_add(v2) >> 32) as u32 as u64
 }
 
-#[inline]
-fn read8(s: &[u8], i: usize) -> Option<u64> {
-    s.get(i..i + 8)
-        .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
-}
-
-fn quick_parse(s: &[u8], start: usize) -> Option<Quick> {
+fn quick_parse<S: ByteSrc + ?Sized>(s: &S, start: usize) -> Option<Quick> {
     let mut i = start;
     let mut q = Quick {
         m: 0,
@@ -422,7 +514,7 @@ fn quick_parse(s: &[u8], start: usize) -> Option<Quick> {
         truncated: false,
         end: 0,
     };
-    match s.get(i) {
+    match s.at(i) {
         Some(b'-') => {
             q.neg = true;
             i += 1;
@@ -436,7 +528,7 @@ fn quick_parse(s: &[u8], start: usize) -> Option<Quick> {
     let mut lead_zero_frac = 0i64;
     // Phase A: leading zeros and the point carry no significance.
     loop {
-        match s.get(i) {
+        match s.at(i) {
             Some(b'0') => {
                 any = true;
                 if seen_point {
@@ -453,7 +545,7 @@ fn quick_parse(s: &[u8], start: usize) -> Option<Quick> {
     // counted-only tail of very long inputs.
     loop {
         while q.n_sig + 8 <= 19 {
-            let Some(c) = read8(s, i) else { break };
+            let Some(c) = s.read8(i) else { break };
             if !is_8digits(c) {
                 break;
             }
@@ -464,8 +556,8 @@ fn quick_parse(s: &[u8], start: usize) -> Option<Quick> {
             }
             i += 8;
         }
-        match s.get(i) {
-            Some(&b) if b.is_ascii_digit() => {
+        match s.at(i) {
+            Some(b) if b.is_ascii_digit() => {
                 let d = (b - b'0') as u64;
                 if q.n_sig < 19 {
                     q.m = q.m * 10 + d;
@@ -478,7 +570,7 @@ fn quick_parse(s: &[u8], start: usize) -> Option<Quick> {
                 }
                 i += 1;
                 if q.n_sig >= 19 {
-                    while let Some(c) = read8(s, i) {
+                    while let Some(c) = s.read8(i) {
                         if !is_8digits(c) {
                             break;
                         }
@@ -507,11 +599,11 @@ fn quick_parse(s: &[u8], start: usize) -> Option<Quick> {
     } else {
         -1 - lead_zero_frac
     };
-    if let Some(&e) = s.get(i) {
+    if let Some(e) = s.at(i) {
         if e == b'e' || e == b'E' {
             let mut j = i + 1;
             let mut eneg = false;
-            if let Some(&sgn) = s.get(j) {
+            if let Some(sgn) = s.at(j) {
                 if sgn == b'-' || sgn == b'+' {
                     eneg = sgn == b'-';
                     j += 1;
@@ -519,7 +611,7 @@ fn quick_parse(s: &[u8], start: usize) -> Option<Quick> {
             }
             let mut val = 0i64;
             let mut saw = false;
-            while let Some(&d) = s.get(j) {
+            while let Some(d) = s.at(j) {
                 if !d.is_ascii_digit() {
                     break;
                 }
@@ -539,7 +631,7 @@ fn quick_parse(s: &[u8], start: usize) -> Option<Quick> {
 
 /// The byte cursor for parsing (whitespace already skipped by callers
 /// that want C strtod semantics — parse() skips it itself).
-fn parse_decimal(s: &[u8], at: &mut usize) -> Option<Decimal> {
+fn parse_decimal<S: ByteSrc + ?Sized>(s: &S, at: &mut usize) -> Option<Decimal> {
     let mut dec = Decimal {
         digits: [0; 800],
         n: 0,
@@ -548,7 +640,7 @@ fn parse_decimal(s: &[u8], at: &mut usize) -> Option<Decimal> {
         sticky: false,
     };
     let mut i = *at;
-    match s.get(i) {
+    match s.at(i) {
         Some(b'-') => {
             dec.neg = true;
             i += 1;
@@ -560,7 +652,7 @@ fn parse_decimal(s: &[u8], at: &mut usize) -> Option<Decimal> {
     let mut seen_point = false;
     let mut int_digits = 0i64; // digits before the point (significant)
     let mut lead_zero_frac = 0i64; // zeros right after the point before the first sig digit
-    for &b in &s[i..] {
+    while let Some(b) = s.at(i) {
         match b {
             b'0'..=b'9' => {
                 any = true;
@@ -598,11 +690,11 @@ fn parse_decimal(s: &[u8], at: &mut usize) -> Option<Decimal> {
         -1 - lead_zero_frac
     };
     // Optional exponent part.
-    if let Some(&e) = s.get(i) {
+    if let Some(e) = s.at(i) {
         if e == b'e' || e == b'E' {
             let mut j = i + 1;
             let mut eneg = false;
-            if let Some(&sgn) = s.get(j) {
+            if let Some(sgn) = s.at(j) {
                 if sgn == b'-' || sgn == b'+' {
                     eneg = sgn == b'-';
                     j += 1;
@@ -610,7 +702,7 @@ fn parse_decimal(s: &[u8], at: &mut usize) -> Option<Decimal> {
             }
             let mut val = 0i64;
             let mut saw = false;
-            while let Some(&d) = s.get(j) {
+            while let Some(d) = s.at(j) {
                 if !d.is_ascii_digit() {
                     break;
                 }
@@ -633,14 +725,14 @@ fn parse_decimal(s: &[u8], at: &mut usize) -> Option<Decimal> {
 /// a digit that does not fit raises e2 by 4 (it sits above M's LSB), a
 /// fractional digit lowers e2 by 4 (it moves the point), and both can
 /// apply to the same digit.
-fn parse_hex<G: Grid>(s: &[u8], at: &mut usize, neg: bool) -> Option<f64> {
+fn parse_hex<G: Grid, S: ByteSrc + ?Sized>(s: &S, at: &mut usize, neg: bool) -> Option<f64> {
     let mut i = *at; // positioned after "0x"
     let mut m = 0u64;
     let mut sticky = false;
     let mut e2 = 0i64;
     let mut any = false;
     let mut seen_point = false;
-    for &b in &s[i..] {
+    while let Some(b) = s.at(i) {
         let d = match b {
             b'0'..=b'9' => b - b'0',
             b'a'..=b'f' => b - b'a' + 10,
@@ -668,11 +760,11 @@ fn parse_hex<G: Grid>(s: &[u8], at: &mut usize, neg: bool) -> Option<f64> {
         return None;
     }
     // Binary exponent part.
-    if let Some(&p) = s.get(i) {
+    if let Some(p) = s.at(i) {
         if p == b'p' || p == b'P' {
             let mut j = i + 1;
             let mut eneg = false;
-            if let Some(&sgn) = s.get(j) {
+            if let Some(sgn) = s.at(j) {
                 if sgn == b'-' || sgn == b'+' {
                     eneg = sgn == b'-';
                     j += 1;
@@ -680,7 +772,7 @@ fn parse_hex<G: Grid>(s: &[u8], at: &mut usize, neg: bool) -> Option<f64> {
             }
             let mut val = 0i64;
             let mut saw = false;
-            while let Some(&d) = s.get(j) {
+            while let Some(d) = s.at(j) {
                 if !d.is_ascii_digit() {
                     break;
                 }
@@ -749,15 +841,15 @@ fn build_from_norm<G: Grid>(m: u64, e2: i64, sticky: bool) -> f64 {
     G::from_parts(kept, G::MIN_EXP2)
 }
 
-fn scan_float<G: Grid>(s: &[u8]) -> FloatResult {
+fn scan_float<G: Grid, S: ByteSrc + ?Sized>(s: &S) -> FloatResult {
     let mut i = 0usize;
-    while s.get(i).is_some_and(|b| b.is_ascii_whitespace()) {
+    while s.at(i).is_some_and(|b| b.is_ascii_whitespace()) {
         i += 1;
     }
     let start_num = i;
     // inf / infinity / nan (case-insensitive), with sign.
     let mut j = i;
-    let neg = match s.get(j) {
+    let neg = match s.at(j) {
         Some(b'-') => {
             j += 1;
             true
@@ -768,7 +860,7 @@ fn scan_float<G: Grid>(s: &[u8]) -> FloatResult {
         }
         _ => false,
     };
-    let lower = |k: usize| s.get(k).map(|b| b.to_ascii_lowercase());
+    let lower = |k: usize| s.at(k).map(|b| b.to_ascii_lowercase());
     if lower(j) == Some(b'i') && lower(j + 1) == Some(b'n') && lower(j + 2) == Some(b'f') {
         let mut end = j + 3;
         if (3..8).all(|k| lower(j + k) == Some(b"inity"[k - 3])) {
@@ -794,7 +886,7 @@ fn scan_float<G: Grid>(s: &[u8]) -> FloatResult {
     // Hex?
     if lower(j) == Some(b'0') && (lower(j + 1) == Some(b'x')) {
         let mut at = j + 2;
-        if let Some(v) = parse_hex::<G>(s, &mut at, neg) {
+        if let Some(v) = parse_hex::<G, S>(s, &mut at, neg) {
             let erange = v.is_infinite() || (v == 0.0 && hex_had_nonzero(s, j + 2, at));
             return FloatResult {
                 value: v,
@@ -881,30 +973,28 @@ fn is_subnormal<G: Grid>(v: f64) -> bool {
 }
 
 /// Did the hex digits between `from` and `to` contain a nonzero digit?
-fn hex_had_nonzero(s: &[u8], from: usize, to: usize) -> bool {
-    s[from..to.min(s.len())]
-        .iter()
-        .any(|&b| b.is_ascii_hexdigit() && b != b'0')
+fn hex_had_nonzero<S: ByteSrc + ?Sized>(s: &S, from: usize, to: usize) -> bool {
+    (from..to).any(|k| s.at(k).is_some_and(|b| b.is_ascii_hexdigit() && b != b'0'))
 }
 
-/// strtod core over a byte slice (no NUL needed).
-pub fn strtod(s: &[u8]) -> FloatResult {
-    scan_float::<F64>(s)
+/// strtod core over any byte source (no NUL needed).
+pub fn strtod<S: ByteSrc + ?Sized>(s: &S) -> FloatResult {
+    scan_float::<F64, S>(s)
 }
 
 /// strtof core: correctly rounded ON THE F32 GRID (no double rounding).
-pub fn strtof(s: &[u8]) -> FloatResult {
-    scan_float::<F32>(s)
+pub fn strtof<S: ByteSrc + ?Sized>(s: &S) -> FloatResult {
+    scan_float::<F32, S>(s)
 }
 
 /// strtol family core: returns (value-as-u64, negative, consumed, overflowed).
 /// Base 0 auto-detects 0x/0 prefixes; bases 2..=36 accepted.
-pub fn strtoint(s: &[u8], base: u32) -> (u64, bool, usize, bool) {
+pub fn strtoint<S: ByteSrc + ?Sized>(s: &S, base: u32) -> (u64, bool, usize, bool) {
     let mut i = 0usize;
-    while s.get(i).is_some_and(|b| b.is_ascii_whitespace()) {
+    while s.at(i).is_some_and(|b| b.is_ascii_whitespace()) {
         i += 1;
     }
-    let neg = match s.get(i) {
+    let neg = match s.at(i) {
         Some(b'-') => {
             i += 1;
             true
@@ -920,14 +1010,14 @@ pub fn strtoint(s: &[u8], base: u32) -> (u64, bool, usize, bool) {
         return (0, false, 0, false);
     }
     if (base == 0 || base == 16)
-        && s.get(i) == Some(&b'0')
-        && s.get(i + 1).is_some_and(|&b| b == b'x' || b == b'X')
-        && s.get(i + 2).is_some_and(|b| b.is_ascii_hexdigit())
+        && s.at(i) == Some(b'0')
+        && s.at(i + 1).is_some_and(|b| b == b'x' || b == b'X')
+        && s.at(i + 2).is_some_and(|b| b.is_ascii_hexdigit())
     {
         base = 16;
         i += 2;
     } else if base == 0 {
-        base = if s.get(i) == Some(&b'0') { 8 } else { 10 };
+        base = if s.at(i) == Some(b'0') { 8 } else { 10 };
     }
     let digit = |b: u8| -> Option<u64> {
         let d = match b {
@@ -941,7 +1031,7 @@ pub fn strtoint(s: &[u8], base: u32) -> (u64, bool, usize, bool) {
     let mut v = 0u64;
     let mut any = false;
     let mut overflow = false;
-    while let Some(&b) = s.get(i) {
+    while let Some(b) = s.at(i) {
         let Some(d) = digit(b) else { break };
         any = true;
         let (m, o1) = v.overflowing_mul(base as u64);

@@ -376,3 +376,147 @@ fn explicit_bzero_works() {
     unsafe { super::memset::explicit_bzero(b.as_mut_ptr(), 64) };
     assert_eq!(b, [0u8; 64]);
 }
+
+// The wide-string tests below build dynamic strings; the crate is
+// no_std, but the test profile links std anyway.
+extern crate std;
+use std::vec::Vec;
+
+/// Build a 0-terminated wide string from chars.
+fn w(s: &str) -> Vec<u32> {
+    s.chars().map(|c| c as u32).chain([0]).collect()
+}
+
+#[test]
+fn wide_copy_cat_family() {
+    use super::wide::*;
+    // SAFETY: all buffers sized for the operations below.
+    unsafe {
+        let src = w("hello");
+        assert_eq!(wcsnlen(src.as_ptr(), 3), 3);
+        assert_eq!(wcsnlen(src.as_ptr(), 9), 5);
+
+        let mut d = w("ab");
+        d.resize(16, 0xAAAA_AAAA);
+        wcscat(d.as_mut_ptr(), src.as_ptr());
+        assert_eq!(&d[..8], &w("abhello")[..8]);
+
+        let mut d = w("ab");
+        d.resize(16, 0xAAAA_AAAA);
+        wcsncat(d.as_mut_ptr(), src.as_ptr(), 3);
+        assert_eq!(&d[..6], &w("abhel")[..6]);
+
+        // wcsncpy zero-fills to n and does NOT terminate when src >= n.
+        let mut d = [0xAAAA_AAAAu32; 8];
+        wcsncpy(d.as_mut_ptr(), src.as_ptr(), 7);
+        assert_eq!(&d[..7], &[0x68, 0x65, 0x6c, 0x6c, 0x6f, 0, 0]);
+        assert_eq!(d[7], 0xAAAA_AAAA);
+        let mut d = [0xAAAA_AAAAu32; 8];
+        wcsncpy(d.as_mut_ptr(), src.as_ptr(), 3);
+        assert_eq!(&d[..4], &[0x68, 0x65, 0x6c, 0xAAAA_AAAA]);
+
+        let mut d = [0u32; 8];
+        let end = wcpcpy(d.as_mut_ptr(), src.as_ptr());
+        assert_eq!(end.offset_from(d.as_ptr()), 5);
+        let mut d = [0xAAAA_AAAAu32; 8];
+        let end = wcpncpy(d.as_mut_ptr(), src.as_ptr(), 3);
+        assert_eq!(end.offset_from(d.as_ptr()), 3);
+        let mut d = [0xAAAA_AAAAu32; 8];
+        let end = wcpncpy(d.as_mut_ptr(), src.as_ptr(), 7);
+        assert_eq!(end.offset_from(d.as_ptr()), 5);
+    }
+}
+
+#[test]
+fn wide_span_family() {
+    use super::wide::*;
+    let s = w("aabbaacc");
+    let ab = w("ab");
+    let c = w("c");
+    let empty = w("");
+    // SAFETY: 0-terminated vecs.
+    unsafe {
+        assert_eq!(wcsspn(s.as_ptr(), ab.as_ptr()), 6);
+        assert_eq!(wcsspn(s.as_ptr(), c.as_ptr()), 0);
+        assert_eq!(wcsspn(s.as_ptr(), empty.as_ptr()), 0);
+        assert_eq!(wcscspn(s.as_ptr(), c.as_ptr()), 6);
+        assert_eq!(wcscspn(s.as_ptr(), empty.as_ptr()), 8);
+        assert_eq!(wcscspn(s.as_ptr(), w("xc").as_ptr()), 6);
+        assert_eq!(wcspbrk(s.as_ptr(), c.as_ptr()), Some(6));
+        assert_eq!(wcspbrk(s.as_ptr(), w("xy").as_ptr()), None);
+    }
+}
+
+#[test]
+fn wide_tok() {
+    use super::wide::*;
+    let mut s = w("--a-bb--c-");
+    let sep = w("-");
+    let mut state: *mut u32 = core::ptr::null_mut();
+    // SAFETY: writable 0-terminated buffer and valid state cell.
+    unsafe {
+        let t1 = wcstok(s.as_mut_ptr(), sep.as_ptr(), &mut state);
+        assert_eq!(wcslen(t1), 1);
+        assert_eq!(*t1, 'a' as u32);
+        let t2 = wcstok(core::ptr::null_mut(), sep.as_ptr(), &mut state);
+        assert_eq!(wcslen(t2), 2);
+        let t3 = wcstok(core::ptr::null_mut(), sep.as_ptr(), &mut state);
+        assert_eq!(*t3, 'c' as u32);
+        let t4 = wcstok(core::ptr::null_mut(), sep.as_ptr(), &mut state);
+        assert!(t4.is_null());
+        let t5 = wcstok(core::ptr::null_mut(), sep.as_ptr(), &mut state);
+        assert!(t5.is_null());
+    }
+}
+
+/// Naive reference for the wcsstr differential (test-only; the kernel
+/// itself is two-way and never does this scan).
+fn naive_wcsstr(h: &[u32], n: &[u32]) -> Option<usize> {
+    let hl = h.iter().position(|&c| c == 0).unwrap();
+    let nl = n.iter().position(|&c| c == 0).unwrap();
+    if nl == 0 {
+        return Some(0);
+    }
+    (0..hl.saturating_sub(nl - 1)).find(|&i| h[i..i + nl] == n[..nl])
+}
+
+#[test]
+fn wcsstr_differential() {
+    use super::wide::*;
+    // Deterministic xorshift over a 3-letter alphabet: collision-heavy.
+    let mut state = 0x9E3779B9u32;
+    let mut rnd = move || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state
+    };
+    for round in 0..4000 {
+        let hl = (rnd() % 60) as usize;
+        let nl = 1 + (rnd() % 8) as usize;
+        let mut h: Vec<u32> = (0..hl).map(|_| 0x61 + rnd() % 3).collect();
+        h.push(0);
+        let mut n: Vec<u32> = (0..nl).map(|_| 0x61 + rnd() % 3).collect();
+        n.push(0);
+        // SAFETY: 0-terminated vecs.
+        let got = unsafe { wcsstr(h.as_ptr(), n.as_ptr()) };
+        assert_eq!(got, naive_wcsstr(&h, &n), "round {round} h={h:?} n={n:?}");
+    }
+    // Adversarial periodic case (two-way's worst inputs) + wide chars.
+    let h: Vec<u32> = core::iter::repeat_n([0x61, 0x61, 0x62], 300)
+        .flatten()
+        .chain([0x61, 0x61, 0x61, 0])
+        .collect();
+    let n: Vec<u32> = core::iter::repeat_n([0x61, 0x61, 0x62], 5)
+        .flatten()
+        .chain([0x61, 0x61, 0x61, 0])
+        .collect();
+    // SAFETY: 0-terminated vecs.
+    let got = unsafe { super::wide::wcsstr(h.as_ptr(), n.as_ptr()) };
+    assert_eq!(got, naive_wcsstr(&h, &n));
+    let uni = w("abc\u{4e2d}\u{6587}xyz\u{1F600}!");
+    let needle = w("\u{6587}xyz");
+    // SAFETY: 0-terminated vecs.
+    let got = unsafe { super::wide::wcsstr(uni.as_ptr(), needle.as_ptr()) };
+    assert_eq!(got, Some(4));
+}

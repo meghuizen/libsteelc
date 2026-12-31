@@ -77,7 +77,7 @@ pub unsafe extern "C" fn steelc_atof(s: *const u8) -> f64 {
     unsafe { steelc_strtod(s, core::ptr::null_mut()) }
 }
 
-fn clamp_signed(v: u64, neg: bool, overflow: bool) -> i64 {
+pub(crate) fn clamp_signed(v: u64, neg: bool, overflow: bool) -> i64 {
     if overflow || (!neg && v > i64::MAX as u64) || (neg && v > 1 << 63) {
         errno::set(ERANGE);
         if neg {
@@ -92,7 +92,7 @@ fn clamp_signed(v: u64, neg: bool, overflow: bool) -> i64 {
     }
 }
 
-fn clamp_unsigned(v: u64, neg: bool, overflow: bool) -> u64 {
+pub(crate) fn clamp_unsigned(v: u64, neg: bool, overflow: bool) -> u64 {
     if overflow {
         errno::set(ERANGE);
         u64::MAX
@@ -103,7 +103,7 @@ fn clamp_unsigned(v: u64, neg: bool, overflow: bool) -> u64 {
     }
 }
 
-fn base_ok(base: i32) -> bool {
+pub(crate) fn base_ok(base: i32) -> bool {
     if base == 0 || (2..=36).contains(&base) {
         true
     } else {

@@ -726,6 +726,8 @@ const LIBC_TEST_SUBSET: &[&str] = &[
     "pthread_cond",
     "pthread_tsd",
     "sem_init",
+    "wcsstr",
+    "wcstol",
 ];
 
 /// Build and run the libc-test subset against dist/<host>/lib/libc.a and
