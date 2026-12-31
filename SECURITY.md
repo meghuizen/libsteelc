@@ -62,3 +62,29 @@ on a backtracker with a hard step budget; when the budget is exhausted,
 regexec returns REG_ESPACE instead of hanging. This is a deliberate,
 documented deviation: the alternatives are refusing backrefs entirely
 (RE2) or unbounded exponential blowup (glibc, musl).
+
+## Strings, locale and the multibyte engine
+
+- **No locale attack surface.** The only locale is C with built-in UTF-8
+  (musl's model): no locale file parser, no gconv/iconv module loader,
+  no LOCPATH. setlocale selects between byte-based C and C.UTF-8 and
+  nothing else.
+- **Strict UTF-8.** The multibyte engine rejects overlong forms,
+  surrogates and values above U+10FFFF with EILSEQ at musl's exact
+  position (musl's state machine, ported). UTF-16 exists only at the
+  uchar.h conversion boundary.
+- **Worst-case bounds.** strstr/memmem are two-way (O(n+m), O(1)
+  space); qsort is heapsort (O(n log n) worst case, no recursion, no
+  allocation). Adversarial needle/comparator input cannot cause
+  quadratic blowup or stack growth.
+- **memcmp/strcmp are NOT constant-time** (no libc's are); comparing
+  secrets needs a dedicated constant-time comparison. explicit_bzero is
+  the erasure API: volatile stores plus a compiler fence, so the wipe
+  survives dead-store elimination.
+- **strncpy's zero-fill is semantics, not hardening**; strlcpy/strlcat
+  are provided (as in musl) for bounded copies that always terminate.
+- **Environment model.** setenv-owned strings are tracked and freed on
+  replacement; caller strings (putenv, kernel envp) are never freed; the
+  env array is process-lifetime (musl's model). getenv takes no lock
+  (POSIX). rand/random are musl's non-cryptographic generators; keys
+  come from getrandom, never from these.

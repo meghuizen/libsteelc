@@ -11,6 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 steelc-simdstr = { path = "../simdstr" }
 steelc-alloc = { path = "../alloc" }
+steelc-cstd = { path = "../cstd" }
 steelc-stdio = { path = "../stdio" }
 steelc-regex = { path = "../regex" }
 
@@ -53,5 +54,17 @@ doc = false
 [[bin]]
 name = "alloc_ops"
 path = "fuzz_targets/alloc_ops.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "mb_roundtrip"
+path = "fuzz_targets/mb_roundtrip.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "strstr_oracle"
+path = "fuzz_targets/strstr_oracle.rs"
 test = false
 doc = false

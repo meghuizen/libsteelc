@@ -62,3 +62,58 @@ pub unsafe fn strcpy<L: Lanes>(dst: *mut u8, src: *const u8) -> *mut u8 {
     }
     dst
 }
+
+/// C strncmp: strcmp over at most `n` bytes.
+///
+/// # Safety
+/// Both strings are NUL-terminated, or at least `n` bytes readable.
+pub unsafe fn strncmp(a: *const u8, b: *const u8, n: usize) -> i32 {
+    let mut i = 0;
+    while i < n {
+        // SAFETY: inside both strings, bounded by n.
+        let (ca, cb) = unsafe { (*a.add(i), *b.add(i)) };
+        if ca != cb || ca == 0 {
+            return ca as i32 - cb as i32;
+        }
+        i += 1;
+    }
+    0
+}
+
+#[inline]
+fn fold(b: u8) -> u8 {
+    b.to_ascii_lowercase()
+}
+
+/// strcasecmp(3): ASCII-only case fold (C locale; musl matches).
+///
+/// # Safety
+/// Both strings are NUL-terminated.
+pub unsafe fn strcasecmp(a: *const u8, b: *const u8) -> i32 {
+    let mut i = 0;
+    loop {
+        // SAFETY: inside both strings.
+        let (ca, cb) = unsafe { (fold(*a.add(i)), fold(*b.add(i))) };
+        if ca != cb || ca == 0 {
+            return ca as i32 - cb as i32;
+        }
+        i += 1;
+    }
+}
+
+/// strncasecmp(3).
+///
+/// # Safety
+/// Both strings NUL-terminated, or at least `n` bytes readable.
+pub unsafe fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32 {
+    let mut i = 0;
+    while i < n {
+        // SAFETY: inside both strings, bounded by n.
+        let (ca, cb) = unsafe { (fold(*a.add(i)), fold(*b.add(i))) };
+        if ca != cb || ca == 0 {
+            return ca as i32 - cb as i32;
+        }
+        i += 1;
+    }
+    0
+}

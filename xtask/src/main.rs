@@ -700,6 +700,13 @@ const LIBC_TEST_SUBSET: &[&str] = &[
     "snprintf",
     "sscanf",
     "ungetc",
+    "string",
+    "string_strchr",
+    "string_strcspn",
+    "string_strstr",
+    "string_memmem",
+    "qsort",
+    "random",
 ];
 
 /// Build and run the libc-test subset against dist/<host>/lib/libc.a and

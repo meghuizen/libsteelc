@@ -22,3 +22,17 @@ pub unsafe fn memset<L: Lanes>(dst: *mut u8, c: u8, n: usize) {
         i += 1;
     }
 }
+
+/// explicit_bzero(3): erasure that survives dead-store elimination. The
+/// volatile byte stores cannot be elided or reordered away, and the
+/// compiler fence keeps later code from assuming the old contents.
+///
+/// # Safety
+/// `dst` is valid for `n` writable bytes.
+pub unsafe fn explicit_bzero(dst: *mut u8, n: usize) {
+    for i in 0..n {
+        // SAFETY: i < n; volatile prevents elision.
+        unsafe { core::ptr::write_volatile(dst.add(i), 0) };
+    }
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+}

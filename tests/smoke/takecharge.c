@@ -45,6 +45,32 @@ static void *thread_fn(void *arg) {
     return (void *)((size_t)arg + 1);
 }
 
+char *strcpy(char *, const char *);
+int strcmp(const char *, const char *);
+int strncmp(const char *, const char *, unsigned long);
+int strcasecmp(const char *, const char *);
+char *strstr(const char *, const char *);
+char *strchr(const char *, int);
+char *strrchr(const char *, int);
+unsigned long strspn(const char *, const char *);
+unsigned long strcspn(const char *, const char *);
+int isdigit(int);
+int toupper(int);
+int setenv(const char *, const char *, int);
+int unsetenv(const char *);
+char *getenv(const char *);
+void qsort(void *, unsigned long, unsigned long, int (*)(const void *, const void *));
+typedef struct { unsigned __a, __b; } mbstate_t;
+typedef int wchar_t;
+unsigned long mbrtowc(wchar_t *, const char *, unsigned long, mbstate_t *);
+void srandom(unsigned);
+long random(void);
+
+static int cmp_int(const void *a, const void *b)
+{
+    return *(const int *)a - *(const int *)b;
+}
+
 int main(void) {
     /* malloc under its real name. */
     unsigned char *p = malloc(64);
@@ -60,6 +86,46 @@ int main(void) {
     if (memcmp(buf, "42|1.50|ok", 11)) return fail(4);
     if (printf("takecharge: %s %d\n", "hello", 42) != 21) return fail(5);
     if (puts("takecharge: puts") < 0) return fail(6);
+
+    /* Breadth surface: string/ctype/env/qsort/mb under real names. */
+    char sb[64];
+    strcpy(sb, "hello world, hello moon");
+    if (strlen(sb) != 23) return fail(50);
+    if (strcmp(strstr(sb, "world"), "world, hello moon")) return fail(51);
+    if (strstr(sb, "mars")) return fail(52);
+    if (strchr(sb, 'w') != sb + 6) return fail(53);
+    if (strrchr(sb, 'h') != sb + 13) return fail(54);
+    if (strspn("aabbcc", "ab") != 4) return fail(55);
+    if (strcspn("aabbcc", "c") != 4) return fail(56);
+    if (strncmp("abcde", "abcxx", 3) != 0) return fail(57);
+    if (strcasecmp("HeLLo", "hello") != 0) return fail(58);
+    if (!isdigit('7') || isdigit('x') || toupper('a') != 'A') return fail(59);
+
+    /* environ arrived from the kernel via the init array. */
+    extern char **environ;
+    if (!environ) return fail(60);
+    if (setenv("STEELC_SMOKE", "42x", 1) != 0) return fail(61);
+    char *v = getenv("STEELC_SMOKE");
+    if (!v || strcmp(v, "42x")) return fail(62);
+    if (unsetenv("STEELC_SMOKE") != 0 || getenv("STEELC_SMOKE")) return fail(63);
+
+    int arr[] = {5, 1, 4, 2, 3};
+    qsort(arr, 5, sizeof(int), cmp_int);
+    for (int k = 0; k < 5; k++)
+        if (arr[k] != k + 1) return fail(64);
+
+    /* Strict UTF-8 through the real mbrtowc (default C.UTF-8). */
+    mbstate_t st; memset(&st, 0, sizeof st);
+    wchar_t wc;
+    if (mbrtowc(&wc, "\xf0\x9f\x98\x80", 4, &st) != 4 || wc != 0x1f600)
+        return fail(65);
+    memset(&st, 0, sizeof st);
+    if (mbrtowc(&wc, "\xc0\xaf", 2, &st) != (size_t)-1) return fail(66);
+
+    srandom(1);
+    long r1 = random();
+    srandom(1);
+    if (random() != r1) return fail(67);
 
     /* strto + errno under real names. */
     errno = 0;

@@ -18,6 +18,7 @@ name = "steelc-cabi"
 version = "0.0.1"
 dependencies = [
  "steelc-alloc",
+ "steelc-cstd",
  "steelc-galloc",
  "steelc-regex",
  "steelc-rt",
@@ -30,6 +31,14 @@ dependencies = [
 [[package]]
 name = "steelc-compat-glibc"
 version = "0.0.1"
+
+[[package]]
+name = "steelc-cstd"
+version = "0.0.1"
+dependencies = [
+ "steelc-alloc",
+ "steelc-simdstr",
+]
 
 [[package]]
 name = "steelc-galloc"

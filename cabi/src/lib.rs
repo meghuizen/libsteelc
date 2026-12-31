@@ -11,6 +11,7 @@ extern crate alloc as rust_alloc;
 use steelc_galloc as _;
 
 mod alloc;
+mod ctype;
 mod errno;
 mod process;
 mod pthread;
@@ -21,6 +22,7 @@ mod string;
 #[cfg(feature = "take-charge")]
 mod take_charge;
 mod unistd;
+mod wchar;
 
 /// Compiler-contract mem symbols (freestanding only): rustc/LLVM codegen
 /// emits calls to unprefixed memcpy/memset/memmove/memcmp; hosted links

@@ -11,6 +11,8 @@ pub mod err {
     pub const EINVAL: i32 = 22;
     /// Result out of range.
     pub const ERANGE: i32 = 34;
+    /// Illegal byte sequence.
+    pub const EILSEQ: i32 = 84;
 }
 
 /// # Safety

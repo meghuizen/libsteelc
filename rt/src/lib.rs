@@ -28,7 +28,7 @@ use arch_stubs as arch;
 
 pub mod auxv;
 #[cfg(feature = "boot")]
-mod boot;
+pub mod boot;
 pub mod errno;
 pub mod exit;
 pub mod fork;

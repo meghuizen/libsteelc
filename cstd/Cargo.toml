@@ -1,0 +1,13 @@
+[package]
+name = "steelc-cstd"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+description = "C stdlib/ctype/multibyte/locale logic for libsteelc (no_std)"
+
+[dependencies]
+steelc-alloc = { path = "../alloc" }
+steelc-simdstr = { path = "../simdstr" }
+
+[lints]
+workspace = true

@@ -175,6 +175,16 @@ unsafe extern "C" {
     static __init_array_end: u8;
 }
 
+/// The kernel-provided envp, published before the init arrays run so
+/// the C environ symbol can be pointed at it (cabi's take-charge layer).
+static STARTUP_ENVP: core::sync::atomic::AtomicPtr<*const u8> =
+    core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// envp as captured at process entry (null before boot / when hosted).
+pub fn startup_envp() -> *const *const u8 {
+    STARTUP_ENVP.load(core::sync::atomic::Ordering::Acquire) as *const *const u8
+}
+
 fn run_init_arrays() {
     let (start, end) = (
         &raw const __init_array_start as *const extern "C" fn(),
@@ -252,7 +262,9 @@ unsafe extern "C" fn __steelc_start_main(
     let _ = hwcaps::get();
     seal_relro();
 
-    // Step 7: init arrays, main, exit path.
+    // Step 7: publish envp (environ setup runs from the init array),
+    // then init arrays, main, exit path.
+    STARTUP_ENVP.store(envp as *mut _, core::sync::atomic::Ordering::Release);
     run_init_arrays();
     // SAFETY: the C program defines main; this is its contract.
     let code = unsafe { main(argc as i32, argv, envp) };

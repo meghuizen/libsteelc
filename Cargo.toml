@@ -8,6 +8,7 @@ members = [
     "galloc",
     "regex",
     "simdstr",
+    "cstd",
     "stdio",
     "math",
     "thread",

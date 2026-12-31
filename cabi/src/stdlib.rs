@@ -185,3 +185,188 @@ pub unsafe extern "C" fn steelc_atoll(s: *const u8) -> i64 {
     // SAFETY: caller contract.
     unsafe { steelc_strtol(s, core::ptr::null_mut(), 10) }
 }
+
+use crate::errno::err;
+use core::ffi::{c_char, c_void};
+
+// The C `environ` cell. In take-charge builds the REAL exported symbol
+// (cabi/src/take_charge.rs) is the cell; hosted test builds use an
+// internal one, initialized via steelc_env_init.
+#[cfg(not(feature = "take-charge"))]
+static mut HOSTED_ENVIRON: *mut *mut c_char = core::ptr::null_mut();
+
+pub(crate) fn env_cell() -> *mut *mut *mut c_char {
+    #[cfg(feature = "take-charge")]
+    {
+        crate::take_charge::environ_cell()
+    }
+    #[cfg(not(feature = "take-charge"))]
+    {
+        &raw mut HOSTED_ENVIRON
+    }
+}
+
+/// Hosted-test hook: point the environment at an existing envp array.
+///
+/// # Safety
+/// `envp` is a valid NULL-terminated environment array (or NULL).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_env_init(envp: *mut *mut c_char) {
+    // SAFETY: the cell is always valid; caller owns envp's validity.
+    unsafe { *env_cell() = envp };
+}
+
+/// # Safety
+/// C contract of getenv.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_getenv(name: *const c_char) -> *mut c_char {
+    // SAFETY: caller contract; cell is live.
+    unsafe { steelc_cstd::env::getenv(env_cell(), name) }
+}
+
+/// # Safety
+/// C contract of setenv.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_setenv(
+    name: *const c_char,
+    value: *const c_char,
+    overwrite: i32,
+) -> i32 {
+    // SAFETY: caller contract; cell is live.
+    match unsafe { steelc_cstd::env::setenv(env_cell(), name, value, overwrite != 0) } {
+        0 => 0,
+        -2 => {
+            steelc_rt::errno::set(err::EINVAL);
+            -1
+        }
+        _ => {
+            steelc_rt::errno::set(err::ENOMEM);
+            -1
+        }
+    }
+}
+
+/// # Safety
+/// C contract of putenv.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_putenv(entry: *mut c_char) -> i32 {
+    // SAFETY: caller contract; cell is live.
+    match unsafe { steelc_cstd::env::putenv(env_cell(), entry) } {
+        0 => 0,
+        -2 => {
+            steelc_rt::errno::set(err::EINVAL);
+            -1
+        }
+        _ => {
+            steelc_rt::errno::set(err::ENOMEM);
+            -1
+        }
+    }
+}
+
+/// # Safety
+/// C contract of unsetenv.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_unsetenv(name: *const c_char) -> i32 {
+    // SAFETY: caller contract; cell is live.
+    match unsafe { steelc_cstd::env::unsetenv(env_cell(), name) } {
+        0 => 0,
+        _ => {
+            steelc_rt::errno::set(err::EINVAL);
+            -1
+        }
+    }
+}
+
+/// # Safety
+/// C contract of qsort.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_qsort(
+    base: *mut c_void,
+    n: usize,
+    es: usize,
+    cmp: steelc_cstd::qsort::CmpFn,
+) {
+    // SAFETY: caller contract.
+    unsafe { steelc_cstd::qsort::qsort(base, n, es, cmp) }
+}
+
+/// # Safety
+/// C contract of qsort_r (GNU).
+#[no_mangle]
+pub unsafe extern "C" fn steelc_qsort_r(
+    base: *mut c_void,
+    n: usize,
+    es: usize,
+    cmp: steelc_cstd::qsort::CmpRFn,
+    arg: *mut c_void,
+) {
+    // SAFETY: caller contract.
+    unsafe { steelc_cstd::qsort::qsort_r(base, n, es, cmp, arg) }
+}
+
+/// # Safety
+/// C contract of bsearch.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_bsearch(
+    key: *const c_void,
+    base: *const c_void,
+    n: usize,
+    es: usize,
+    cmp: steelc_cstd::qsort::CmpFn,
+) -> *mut c_void {
+    // SAFETY: caller contract.
+    unsafe { steelc_cstd::qsort::bsearch(key, base, n, es, cmp) }
+}
+
+/// rand(3).
+#[no_mangle]
+pub extern "C" fn steelc_rand() -> i32 {
+    steelc_cstd::rand::rand()
+}
+
+/// srand(3).
+#[no_mangle]
+pub extern "C" fn steelc_srand(s: u32) {
+    steelc_cstd::rand::srand(s)
+}
+
+/// # Safety
+/// `seed` is a valid pointer.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_rand_r(seed: *mut u32) -> i32 {
+    // SAFETY: caller contract.
+    steelc_cstd::rand::rand_r(unsafe { &mut *seed })
+}
+
+/// random(3).
+#[no_mangle]
+pub extern "C" fn steelc_random() -> i64 {
+    steelc_cstd::random::random()
+}
+
+/// srandom(3).
+#[no_mangle]
+pub extern "C" fn steelc_srandom(seed: u32) {
+    steelc_cstd::random::srandom(seed)
+}
+
+/// # Safety
+/// C contract of initstate.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_initstate(seed: u32, state: *mut u8, size: usize) -> *mut u8 {
+    // SAFETY: caller contract.
+    unsafe { steelc_cstd::random::initstate(seed, state, size) }
+}
+
+/// # Safety
+/// C contract of setstate.
+#[no_mangle]
+pub unsafe extern "C" fn steelc_setstate(state: *mut u8) -> *mut u8 {
+    if state.is_null() {
+        steelc_rt::errno::set(err::EINVAL);
+        return core::ptr::null_mut();
+    }
+    // SAFETY: caller contract.
+    unsafe { steelc_cstd::random::setstate(state) }
+}

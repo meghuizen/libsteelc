@@ -75,6 +75,7 @@ version = "0.0.1"
 dependencies = [
  "libfuzzer-sys",
  "steelc-alloc",
+ "steelc-cstd",
  "steelc-regex",
  "steelc-simdstr",
  "steelc-stdio",
@@ -97,6 +98,14 @@ name = "steelc-alloc"
 version = "0.0.1"
 dependencies = [
  "steelc-sys",
+]
+
+[[package]]
+name = "steelc-cstd"
+version = "0.0.1"
+dependencies = [
+ "steelc-alloc",
+ "steelc-simdstr",
 ]
 
 [[package]]

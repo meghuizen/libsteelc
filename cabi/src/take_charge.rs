@@ -81,6 +81,94 @@ alias! {
     strerror => steelc_strerror;
     abort => steelc_abort;
     tmpfile => steelc_tmpfile;
+    mempcpy => steelc_mempcpy;
+    strncmp => steelc_strncmp;
+    strcasecmp => steelc_strcasecmp;
+    strncasecmp => steelc_strncasecmp;
+    strchr => steelc_strchr;
+    strchrnul => steelc_strchrnul;
+    strrchr => steelc_strrchr;
+    memrchr => steelc_memrchr;
+    strspn => steelc_strspn;
+    strcspn => steelc_strcspn;
+    strpbrk => steelc_strpbrk;
+    stpcpy => steelc_stpcpy;
+    stpncpy => steelc_stpncpy;
+    strncpy => steelc_strncpy;
+    strcat => steelc_strcat;
+    strncat => steelc_strncat;
+    strstr => steelc_strstr;
+    memmem => steelc_memmem;
+    strtok_r => steelc_strtok_r;
+    strtok => steelc_strtok;
+    explicit_bzero => steelc_explicit_bzero;
+    strdup => steelc_strdup;
+    strndup => steelc_strndup;
+    strerror_r => steelc_strerror_r;
+    strsignal => steelc_strsignal;
+    bzero => steelc_bzero;
+    bcopy => steelc_bcopy;
+    index => steelc_index;
+    rindex => steelc_rindex;
+    swab => steelc_swab;
+    isalnum => steelc_isalnum;
+    isalpha => steelc_isalpha;
+    isblank => steelc_isblank;
+    iscntrl => steelc_iscntrl;
+    isdigit => steelc_isdigit;
+    isgraph => steelc_isgraph;
+    islower => steelc_islower;
+    isprint => steelc_isprint;
+    ispunct => steelc_ispunct;
+    isspace => steelc_isspace;
+    isupper => steelc_isupper;
+    isxdigit => steelc_isxdigit;
+    tolower => steelc_tolower;
+    toupper => steelc_toupper;
+    wcslen => steelc_wcslen;
+    wcscmp => steelc_wcscmp;
+    wcsncmp => steelc_wcsncmp;
+    wcschr => steelc_wcschr;
+    wcsrchr => steelc_wcsrchr;
+    wcscpy => steelc_wcscpy;
+    wmemchr => steelc_wmemchr;
+    wmemcmp => steelc_wmemcmp;
+    wmemcpy => steelc_wmemcpy;
+    wmemmove => steelc_wmemmove;
+    wmemset => steelc_wmemset;
+    mbrtowc => steelc_mbrtowc;
+    wcrtomb => steelc_wcrtomb;
+    mbrlen => steelc_mbrlen;
+    mbsinit => steelc_mbsinit;
+    mbtowc => steelc_mbtowc;
+    wctomb => steelc_wctomb;
+    mblen => steelc_mblen;
+    mbsrtowcs => steelc_mbsrtowcs;
+    mbstowcs => steelc_mbstowcs;
+    wcsrtombs => steelc_wcsrtombs;
+    wcstombs => steelc_wcstombs;
+    mbrtoc16 => steelc_mbrtoc16;
+    c16rtomb => steelc_c16rtomb;
+    mbrtoc32 => steelc_mbrtoc32;
+    c32rtomb => steelc_c32rtomb;
+    setlocale => steelc_setlocale;
+    __ctype_get_mb_cur_max => steelc___ctype_get_mb_cur_max;
+    getenv => steelc_getenv;
+    setenv => steelc_setenv;
+    putenv => steelc_putenv;
+    unsetenv => steelc_unsetenv;
+    qsort => steelc_qsort;
+    qsort_r => steelc_qsort_r;
+    bsearch => steelc_bsearch;
+    rand => steelc_rand;
+    srand => steelc_srand;
+    rand_r => steelc_rand_r;
+    strlcpy => steelc_strlcpy;
+    strlcat => steelc_strlcat;
+    random => steelc_random;
+    srandom => steelc_srandom;
+    initstate => steelc_initstate;
+    setstate => steelc_setstate;
     posix_memalign => steelc_posix_memalign;
     printf => steelc_printf;
     pthread_atfork => steelc_pthread_atfork;
@@ -187,3 +275,26 @@ pub static stdout: crate::stdio::StdFilePtr =
 #[no_mangle]
 pub static stderr: crate::stdio::StdFilePtr =
     crate::stdio::StdFilePtr(steelc_stdio::STDERR.0.get());
+
+/// The C `environ` variable: the real exported data symbol. Pointed at
+/// the kernel envp from the init array, before main.
+#[no_mangle]
+pub static mut environ: *mut *mut core::ffi::c_char = core::ptr::null_mut();
+
+// musl also exports __environ (alias of environ).
+core::arch::global_asm!(".globl __environ", ".set __environ, environ");
+
+pub(crate) fn environ_cell() -> *mut *mut *mut core::ffi::c_char {
+    &raw mut environ
+}
+
+unsafe extern "C" fn env_setup() {
+    // SAFETY: boot published envp before running the init array; the
+    // kernel array is NULL-terminated and lives for the process.
+    unsafe { environ = steelc_rt::boot::startup_envp() as *mut *mut core::ffi::c_char };
+}
+
+/// Runs before main (rt boot step 7).
+#[used]
+#[link_section = ".init_array"]
+static ENV_SETUP: unsafe extern "C" fn() = env_setup;

@@ -108,6 +108,26 @@ pub fn strerror(e: i32) -> &'static str {
     }
 }
 
+/// strerror_r(3) XSI core: copy the message (truncated if needed) into
+/// `buf`; returns 0, or ERANGE (34) when it did not fit, EINVAL-style
+/// pass-through is the caller's concern. Always NUL-terminates when
+/// buflen > 0.
+pub fn strerror_r(e: i32, buf: &mut [u8]) -> i32 {
+    let msg = strerror(e).as_bytes(); // includes the trailing NUL
+    if buf.is_empty() {
+        return 34;
+    }
+    if msg.len() <= buf.len() {
+        buf[..msg.len()].copy_from_slice(msg);
+        0
+    } else {
+        let n = buf.len() - 1;
+        buf[..n].copy_from_slice(&msg[..n]);
+        buf[n] = 0;
+        34
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -118,5 +138,11 @@ mod tests {
         assert_eq!(super::strerror(99999), super::UNKNOWN);
         // table must be sorted for the binary search
         assert!(super::MESSAGES.windows(2).all(|w| w[0].0 < w[1].0));
+        let mut buf = [0u8; 64];
+        assert_eq!(super::strerror_r(2, &mut buf), 0);
+        assert_eq!(&buf[..26], b"No such file or directory\0");
+        let mut tiny = [0u8; 4];
+        assert_eq!(super::strerror_r(2, &mut tiny), 34);
+        assert_eq!(&tiny, b"No \0");
     }
 }
