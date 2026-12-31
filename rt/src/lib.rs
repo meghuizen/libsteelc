@@ -33,6 +33,7 @@ pub mod errno;
 pub mod exit;
 pub mod fork;
 pub mod hwcaps;
+pub mod process;
 pub mod tcb;
 pub mod thread;
 pub mod vdso;

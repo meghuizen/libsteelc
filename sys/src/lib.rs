@@ -1167,6 +1167,266 @@ pub fn futex_unlock_pi(addr: &core::sync::atomic::AtomicU32, shared: bool) -> is
     unsafe { arch::syscall6(arch::nr::FUTEX, addr as *const _ as usize, op, 0, 0, 0, 0) }
 }
 
+/// kill(2). Returns 0 or -errno.
+pub fn kill(pid: i32, sig: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall2(arch::nr::KILL, pid as isize as usize, sig as usize) }
+}
+
+/// setpgid(2).
+pub fn setpgid(pid: i32, pgid: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe {
+        arch::syscall2(
+            arch::nr::SETPGID,
+            pid as isize as usize,
+            pgid as isize as usize,
+        )
+    }
+}
+
+/// getpgid(2).
+pub fn getpgid(pid: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall2(arch::nr::GETPGID, pid as isize as usize, 0) }
+}
+
+/// setsid(2).
+pub fn setsid() -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall2(arch::nr::SETSID, 0, 0) }
+}
+
+/// getsid(2).
+pub fn getsid(pid: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall2(arch::nr::GETSID, pid as isize as usize, 0) }
+}
+
+/// getgroups(2).
+///
+/// # Safety
+/// `list` valid for `count` gid_t (u32) entries (ignored when count 0).
+pub unsafe fn getgroups(count: i32, list: *mut u32) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall2(arch::nr::GETGROUPS, count as usize, list as usize) }
+}
+
+/// setgroups(2).
+///
+/// # Safety
+/// `list` valid for `count` gid_t entries.
+pub unsafe fn setgroups(count: usize, list: *const u32) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall2(arch::nr::SETGROUPS, count, list as usize) }
+}
+
+/// uname(2). The kernel writes a struct new_utsname (6 x 65 bytes).
+///
+/// # Safety
+/// `buf` valid for 390 writable bytes.
+pub unsafe fn uname(buf: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall2(arch::nr::UNAME, buf as usize, 0) }
+}
+
+/// rt_sigpending(2); sigsetsize 8.
+///
+/// # Safety
+/// `set` valid for 8 writable bytes.
+pub unsafe fn rt_sigpending(set: *mut u64) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall2(arch::nr::RT_SIGPENDING, set as usize, 8) }
+}
+
+/// rt_sigtimedwait(2); sigsetsize 8. `si` NULL or a 128-byte siginfo_t;
+/// `ts` NULL (block) or a valid timespec. Returns signo or -errno.
+///
+/// # Safety
+/// Caller contract above.
+pub unsafe fn rt_sigtimedwait(mask: *const u64, si: *mut u8, ts: *const u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::RT_SIGTIMEDWAIT,
+            mask as usize,
+            si as usize,
+            ts as usize,
+            8,
+            0,
+            0,
+        )
+    }
+}
+
+/// rt_sigqueueinfo(2).
+///
+/// # Safety
+/// `si` is a valid 128-byte siginfo_t with si_code <= 0 (kernel rule for
+/// user-originated queueing).
+pub unsafe fn rt_sigqueueinfo(pid: i32, sig: i32, si: *const u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::RT_SIGQUEUEINFO,
+            pid as isize as usize,
+            sig as usize,
+            si as usize,
+        )
+    }
+}
+
+/// sigaltstack(2).
+///
+/// # Safety
+/// `ss`/`old` NULL or valid stack_t.
+pub unsafe fn sigaltstack(ss: *const u8, old: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall2(arch::nr::SIGALTSTACK, ss as usize, old as usize) }
+}
+
+/// getitimer(2).
+///
+/// # Safety
+/// `old` a valid struct itimerval (4 longs on 64-bit).
+pub unsafe fn getitimer(which: i32, old: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall2(arch::nr::GETITIMER, which as usize, old as usize) }
+}
+
+/// setitimer(2).
+///
+/// # Safety
+/// `new` a valid struct itimerval; `old` NULL or one.
+pub unsafe fn setitimer(which: i32, new: *const u8, old: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::SETITIMER,
+            which as usize,
+            new as usize,
+            old as usize,
+        )
+    }
+}
+
+/// getpriority(2): raw kernel value (40 - unice), caller rebias.
+pub fn getpriority(which: i32, who: u32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall2(arch::nr::GETPRIORITY, which as usize, who as usize) }
+}
+
+/// setpriority(2).
+pub fn setpriority(which: i32, who: u32, prio: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe {
+        arch::syscall3(
+            arch::nr::SETPRIORITY,
+            which as usize,
+            who as usize,
+            prio as isize as usize,
+        )
+    }
+}
+
+/// getrusage(2) (64-bit arches: kernel layout == musl layout).
+///
+/// # Safety
+/// `buf` a valid struct rusage (144 bytes).
+pub unsafe fn getrusage(who: i32, buf: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe { arch::syscall2(arch::nr::GETRUSAGE, who as isize as usize, buf as usize) }
+}
+
+/// waitid(2); rusage argument NULL.
+///
+/// # Safety
+/// `info` NULL or a 128-byte siginfo_t.
+pub unsafe fn waitid(idtype: i32, id: u32, info: *mut u8, options: i32) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::WAITID,
+            idtype as usize,
+            id as usize,
+            info as usize,
+            options as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// wait4(2) with rusage.
+///
+/// # Safety
+/// `status` NULL or valid int; `rusage` NULL or a valid struct rusage.
+pub unsafe fn wait4_rusage(pid: isize, status: *mut i32, options: usize, rusage: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::WAIT4,
+            pid as usize,
+            status as usize,
+            options,
+            rusage as usize,
+            0,
+            0,
+        )
+    }
+}
+
+/// execveat(2). Returns only on failure (-errno).
+///
+/// # Safety
+/// C contract of execveat.
+pub unsafe fn execveat(
+    fd: i32,
+    path: *const u8,
+    argv: *const *const u8,
+    envp: *const *const u8,
+    flags: i32,
+) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::EXECVEAT,
+            fd as isize as usize,
+            path as usize,
+            argv as usize,
+            envp as usize,
+            flags as usize,
+            0,
+        )
+    }
+}
+
+/// dup(2).
+pub fn dup(fd: i32) -> isize {
+    // SAFETY: no pointers.
+    unsafe { arch::syscall2(arch::nr::DUP, fd as usize, 0) }
+}
+
+/// clock_nanosleep(2). Returns 0 or -errno (-EINTR with `rem` updated for
+/// relative sleeps).
+///
+/// # Safety
+/// `req` a valid timespec; `rem` NULL or timespec storage.
+pub unsafe fn clock_nanosleep(clock: i32, flags: i32, req: *const u8, rem: *mut u8) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall6(
+            arch::nr::CLOCK_NANOSLEEP,
+            clock as usize,
+            flags as usize,
+            req as usize,
+            rem as usize,
+            0,
+            0,
+        )
+    }
+}
+
 /// An iovec as writev/readv want it.
 #[repr(C)]
 #[derive(Clone, Copy)]

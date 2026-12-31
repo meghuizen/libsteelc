@@ -159,6 +159,48 @@ pub mod nr {
     pub const LSEEK: usize = 8;
     /// futex(2)
     pub const FUTEX: usize = 202;
+    /// kill(2)
+    pub const KILL: usize = 62;
+    /// uname(2)
+    pub const UNAME: usize = 63;
+    /// setpgid(2)
+    pub const SETPGID: usize = 109;
+    /// getpgid(2)
+    pub const GETPGID: usize = 121;
+    /// setsid(2)
+    pub const SETSID: usize = 112;
+    /// getsid(2)
+    pub const GETSID: usize = 124;
+    /// getgroups(2)
+    pub const GETGROUPS: usize = 115;
+    /// setgroups(2)
+    pub const SETGROUPS: usize = 116;
+    /// rt_sigpending(2)
+    pub const RT_SIGPENDING: usize = 127;
+    /// rt_sigtimedwait(2)
+    pub const RT_SIGTIMEDWAIT: usize = 128;
+    /// rt_sigqueueinfo(2)
+    pub const RT_SIGQUEUEINFO: usize = 129;
+    /// sigaltstack(2)
+    pub const SIGALTSTACK: usize = 131;
+    /// getitimer(2)
+    pub const GETITIMER: usize = 36;
+    /// setitimer(2)
+    pub const SETITIMER: usize = 38;
+    /// getpriority(2)
+    pub const GETPRIORITY: usize = 140;
+    /// setpriority(2)
+    pub const SETPRIORITY: usize = 141;
+    /// getrusage(2)
+    pub const GETRUSAGE: usize = 98;
+    /// waitid(2)
+    pub const WAITID: usize = 247;
+    /// execveat(2)
+    pub const EXECVEAT: usize = 322;
+    /// dup(2)
+    pub const DUP: usize = 32;
+    /// clock_nanosleep(2)
+    pub const CLOCK_NANOSLEEP: usize = 230;
 }
 
 /// The architecture thread pointer's user-visible identity: on x86-64 the
