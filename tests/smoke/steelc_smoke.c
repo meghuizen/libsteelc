@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static int fail(int code) { return code; }
 
@@ -92,6 +93,50 @@ int main(void) {
         if (steelc_sscanf("42 -17 3.5 word", "%d %d %lf %15s", &a, &b, &d, w) != 4)
             return fail(18);
         if (a != 42 || b != -17 || d != 3.5 || strcmp(w, "word")) return fail(19);
+
+        /* strtod/strtol: host libc is the oracle, bits and endptr both. */
+        static const char *const dcases[] = {
+            "3.14159rest", "  +42.5e-3", "2.2250738585072011e-308",
+            "9007199254740993", "1.7976931348623159e308", "4.9e-324",
+            "0x1.8p+1z", "0xcafe.babep-4", "-inf", "INFINITY", "1e",
+            ".5", "junk", "1e999", "-1e-999",
+            "123456789012345678901234567890.5e-20",
+        };
+        for (unsigned k = 0; k < sizeof dcases / sizeof *dcases; k++) {
+            char *oe = 0, *he = 0;
+            double ov = steelc_strtod(dcases[k], &oe);
+            double hv = strtod(dcases[k], &he);
+            if (memcmp(&ov, &hv, 8) || (oe - dcases[k]) != (he - dcases[k])) {
+                fprintf(stderr, "strtod oracle: %s -> ours %a end+%ld, host %a end+%ld\n",
+                        dcases[k], ov, (long)(oe - dcases[k]), hv, (long)(he - dcases[k]));
+                return fail(20);
+            }
+            float of = steelc_strtof(dcases[k], &oe);
+            float hf = strtof(dcases[k], &he);
+            if (memcmp(&of, &hf, 4) || (oe - dcases[k]) != (he - dcases[k])) {
+                fprintf(stderr, "strtof oracle: %s -> ours %a, host %a\n", dcases[k], of, hf);
+                return fail(21);
+            }
+        }
+        static const char *const lcases[] = {
+            "42rest", "  -42", "0x1F", "0755", "9223372036854775807",
+            "9223372036854775808", "-9223372036854775809", "z", "0x",
+        };
+        for (unsigned k = 0; k < sizeof lcases / sizeof *lcases; k++) {
+            char *oe = 0, *he = 0;
+            long ov = steelc_strtol(lcases[k], &oe, 0);
+            long hv = strtol(lcases[k], &he, 0);
+            if (ov != hv || (oe - lcases[k]) != (he - lcases[k])) {
+                fprintf(stderr, "strtol oracle: %s -> ours %ld end+%ld, host %ld end+%ld\n",
+                        lcases[k], ov, (long)(oe - lcases[k]), hv, (long)(he - lcases[k]));
+                return fail(22);
+            }
+            unsigned long ou = steelc_strtoul(lcases[k], &oe, 10);
+            unsigned long hu = strtoul(lcases[k], &he, 10);
+            if (ou != hu || oe - lcases[k] != he - lcases[k]) return fail(23);
+        }
+        if (steelc_atoi("-123x") != -123) return fail(24);
+        if (steelc_atof("2.5") != 2.5) return fail(25);
     }
     return 0;
 }

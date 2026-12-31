@@ -7,6 +7,7 @@ mod alloc;
 mod process;
 mod pthread;
 mod stdio;
+mod stdlib;
 mod string;
 
 /// Compiler-contract mem symbols (freestanding only): rustc/LLVM codegen

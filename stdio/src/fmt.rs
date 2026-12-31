@@ -241,7 +241,7 @@ pub fn format(fmt: &[u8], args: &mut dyn Args, sink: &mut dyn Sink) -> Option<us
             }
             b'f' | b'F' | b'e' | b'E' | b'g' | b'G' | b'a' | b'A' => {
                 if len == Len::Ll {
-                    return None; // %Lf long double: TODO phase E (f80/f128 ABI)
+                    return None; // %Lf long double: TODO phase F (f80/f128 ABI)
                 }
                 let v = args.float();
                 if !emit_float(&mut out, v, conv, flags, width, prec) {
@@ -371,111 +371,9 @@ fn emit_int(
     flags & F_MINUS == 0 || out.fill(b' ', pad)
 }
 
-// ---- exact float formatting ----
+// ---- exact float formatting (Big lives in big.rs, shared with strtod) ----
 
-/// Base-1e9 big integer, little-endian limbs, stack-allocated. Big
-/// enough for the largest exact f64 expansion (~1100 decimal digits).
-struct Big {
-    limbs: [u32; 140],
-    len: usize,
-}
-
-impl Big {
-    fn from_u64(v: u64) -> Self {
-        let mut b = Big {
-            limbs: [0; 140],
-            len: 0,
-        };
-        let mut v = v;
-        while v > 0 {
-            b.limbs[b.len] = (v % 1_000_000_000) as u32;
-            v /= 1_000_000_000;
-            b.len += 1;
-        }
-        b
-    }
-
-    /// self *= m (m < 2^32), with carry.
-    fn mul_small(&mut self, m: u32) {
-        let mut carry = 0u64;
-        for l in self.limbs[..self.len].iter_mut() {
-            let p = *l as u64 * m as u64 + carry;
-            *l = (p % 1_000_000_000) as u32;
-            carry = p / 1_000_000_000;
-        }
-        while carry > 0 {
-            self.limbs[self.len] = (carry % 1_000_000_000) as u32;
-            carry /= 1_000_000_000;
-            self.len += 1;
-        }
-    }
-
-    /// Total decimal digit count (0 for zero).
-    fn ndigits(&self) -> usize {
-        if self.len == 0 {
-            return 0;
-        }
-        let top = self.limbs[self.len - 1];
-        let mut d = 0;
-        let mut t = top;
-        while t > 0 {
-            d += 1;
-            t /= 10;
-        }
-        (self.len - 1) * 9 + d
-    }
-
-    /// Decimal digit at position `idx` counted from the LEAST significant
-    /// (idx 0 = units digit of the limb array).
-    fn digit(&self, idx: usize) -> u8 {
-        let limb = idx / 9;
-        if limb >= self.len {
-            return 0;
-        }
-        let mut v = self.limbs[limb];
-        for _ in 0..idx % 9 {
-            v /= 10;
-        }
-        (v % 10) as u8
-    }
-}
-
-/// Exact decimal expansion: value = big * 10^-frac (sign separate).
-/// None for nan/inf (handled by the caller).
-fn expand(v: f64) -> Option<(bool, Big, usize)> {
-    let bits = v.to_bits();
-    let neg = bits >> 63 != 0;
-    let biased = ((bits >> 52) & 0x7ff) as i32;
-    let frac = bits & ((1u64 << 52) - 1);
-    if biased == 0x7ff {
-        return None;
-    }
-    let (m, e2) = if biased == 0 {
-        (frac, -1074i32) // subnormal
-    } else {
-        (frac | 1 << 52, biased - 1075)
-    };
-    let mut big = Big::from_u64(m);
-    if e2 >= 0 {
-        // m * 2^e2, multiply in <= 2^29 chunks.
-        let mut e = e2;
-        while e > 0 {
-            let k = e.min(29);
-            big.mul_small(1u32 << k);
-            e -= k;
-        }
-        Some((neg, big, 0))
-    } else {
-        // m * 5^k * 10^-k; 5^13 is the largest power of five in u32.
-        let mut k = -e2;
-        while k > 0 {
-            let step = k.min(13);
-            big.mul_small(5u32.pow(step as u32));
-            k -= step;
-        }
-        Some((neg, big, (-e2) as usize))
-    }
-}
+use crate::big::{expand, Big};
 
 /// Round the expansion to `keep_from` (drop all digits below index
 /// `keep_from`), half-even on the exact tail. Returns true when the kept

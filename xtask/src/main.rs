@@ -119,7 +119,12 @@ fn test(rest: &[String]) -> i32 {
 /// <triple> to bench against musl under qemu (wall time only there).
 fn bench(rest: &[String]) -> i32 {
     let mut c = Command::new("cargo");
-    c.args(["run", "--release", "-p", "steelc-mallocbench"]);
+    let pkg = if rest.iter().any(|a| a == "--strto") {
+        "steelc-strtobench"
+    } else {
+        "steelc-mallocbench"
+    };
+    c.args(["run", "--release", "-p", pkg]);
     if let Some(i) = rest.iter().position(|a| a == "--target") {
         if let Some(t) = rest.get(i + 1) {
             c.args(["--target", t]);

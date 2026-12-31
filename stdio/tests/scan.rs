@@ -134,6 +134,30 @@ fn mismatch_and_eof() {
 }
 
 #[test]
+fn floats_exact_and_hex() {
+    let mut d = 0f64;
+    let p = vec![&mut d as *mut f64 as *mut u8];
+    // Correctly rounded decimal (would be off by 1 ulp with naive pow10).
+    assert_eq!(run("%lf", "2.2250738585072011e-308", p.clone()), Some(1));
+    assert_eq!(d.to_bits(), 0x000f_ffff_ffff_ffffu64, "largest subnormal");
+    // Hex float through scanf.
+    assert_eq!(run("%lf", "0x1.8p+1", p.clone()), Some(1));
+    assert_eq!(d, 3.0);
+    // Dangling exponent: digits consumed, 'e' pushed back.
+    let mut e = 0f64;
+    let mut c = 0u8;
+    assert_eq!(
+        run(
+            "%lf%c",
+            "2.5ex",
+            vec![&mut e as *mut f64 as *mut u8, &mut c]
+        ),
+        Some(2)
+    );
+    assert_eq!((e, c), (2.5, b'e'));
+}
+
+#[test]
 fn inf_nan() {
     let mut d = 0f64;
     assert_eq!(

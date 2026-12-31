@@ -3,10 +3,8 @@
 //! number of assigned conversions; None stands for C's EOF return
 //! (input failure before the first assignment).
 //!
-//! Floats parse with 19-digit mantissa accumulation + a decimal exponent
-//! applied in one multiplication — right to ~1 ulp. TODO phase E:
-//! exact strtod (big-int halfway comparison; the strtod fuzz target is
-//! already in place for it).
+//! Floats route through the exact strtod core (strto.rs): correctly
+//! rounded for every input, hex floats included.
 
 /// Byte source with one-byte pushback (ungetc semantics).
 pub trait Source {
@@ -428,133 +426,105 @@ fn read_int(cur: &mut Cursor, mut base: u32, width: usize) -> Option<(u64, bool)
     Some((v, neg))
 }
 
-/// Decimal float: 19-digit mantissa + tracked decimal exponent.
+/// Float conversion: collect the longest prefix that can still become a
+/// valid float (C's scanf rule), then hand it to the exact strtod core
+/// (correctly rounded, hex floats included).
 fn read_float(cur: &mut Cursor, width: usize) -> Option<f64> {
-    let mut taken = 0usize;
-    let mut take = |cur: &mut Cursor| {
-        if taken >= width {
-            return None;
-        }
-        taken += 1;
-        cur.next()
-    };
-    let mut b = take(cur)?;
-    let neg = match b {
-        b'-' => {
-            b = take(cur)?;
-            true
-        }
-        b'+' => {
-            b = take(cur)?;
-            false
-        }
-        _ => false,
-    };
-    // inf / nan (prefix match, case-insensitive).
-    if b == b'i' || b == b'I' || b == b'n' || b == b'N' {
-        let word: &[u8] = if b == b'i' || b == b'I' { b"nf" } else { b"an" };
-        for &w in word {
-            match take(cur) {
-                Some(c) if c.to_ascii_lowercase() == w => {}
-                Some(c) => {
-                    cur.unget(c);
-                    return None;
-                }
-                None => return None,
-            }
-        }
-        let v = if b == b'i' || b == b'I' {
-            f64::INFINITY
-        } else {
-            f64::NAN
-        };
-        return Some(if neg { -v } else { v });
-    }
-    let mut mant = 0u64;
-    let mut mdigits = 0u32;
-    let mut dec_exp = 0i32;
-    let mut any = false;
-    let mut seen_point = false;
-    loop {
-        match b {
-            b'0'..=b'9' => {
-                any = true;
-                if mdigits < 19 {
-                    mant = mant * 10 + (b - b'0') as u64;
-                    mdigits += 1;
-                    if seen_point {
-                        dec_exp -= 1;
-                    }
-                } else if !seen_point {
-                    dec_exp += 1;
-                }
-            }
-            b'.' if !seen_point => seen_point = true,
-            _ => {
-                cur.unget(b);
-                break;
-            }
-        }
-        match take(cur) {
-            Some(c) => b = c,
-            None => break,
+    let mut buf = [0u8; 896];
+    let mut n = 0usize;
+    while n < width.min(buf.len() - 1) {
+        let Some(b) = cur.next() else { break };
+        buf[n] = b;
+        n += 1;
+        // Candidate check: would the token still parse to its full
+        // length with one more character class? Cheap acceptance: stop
+        // when strtod stops consuming the whole prefix AND the new byte
+        // cannot extend a valid token.
+        if !may_extend(&buf[..n]) {
+            cur.unget(b);
+            n -= 1;
+            break;
         }
     }
-    if !any {
+    if n == 0 {
         return None;
     }
-    // Exponent part.
-    if let Some(c) = take(cur) {
-        if c == b'e' || c == b'E' {
-            let mut e = 0i64;
-            let mut eneg = false;
-            let mut saw = false;
-            let mut c2 = take(cur);
-            if let Some(x) = c2 {
-                if x == b'-' || x == b'+' {
-                    eneg = x == b'-';
-                    c2 = take(cur);
-                }
-            }
-            let mut c2v = c2;
-            while let Some(x) = c2v {
-                if x.is_ascii_digit() {
-                    saw = true;
-                    e = (e * 10 + (x - b'0') as i64).min(100_000);
-                    c2v = take(cur);
-                } else {
-                    cur.unget(x);
-                    break;
-                }
-            }
-            if saw {
-                dec_exp += if eneg { -e as i32 } else { e as i32 };
-            } else {
-                cur.unget(c); // bare 'e' is not part of the number
-            }
-        } else {
-            cur.unget(c);
-        }
+    let r = crate::strto::strtod(&buf[..n]);
+    if r.len == 0 {
+        // Nothing valid (e.g. a lone sign). One-byte pushback is all a
+        // stream gives us; C leaves the stream here too.
+        cur.unget(buf[n - 1]);
+        return None;
     }
-    let mut v = mant as f64;
-    v *= pow10(dec_exp);
-    Some(if neg { -v } else { v })
+    // Give back the bytes strtod did not consume (bounded lookahead:
+    // at most a few, e.g. a dangling 'e' or '+').
+    for k in (r.len..n).rev() {
+        cur.unget(buf[k]);
+    }
+    Some(r.value)
 }
 
-fn pow10(e: i32) -> f64 {
-    let mut r = 1f64;
-    let (mut n, inv) = if e < 0 { (-e, true) } else { (e, false) };
-    let mut base = 10f64;
-    while n > 0 {
-        if n & 1 == 1 {
-            r *= base;
+/// Could `tok` be a prefix of a valid float token? Conservative DFA-ish
+/// check over sign/digits/point/exponent/hex/inf/nan spellings.
+fn may_extend(tok: &[u8]) -> bool {
+    let lower = |b: u8| b.to_ascii_lowercase();
+    let mut i = 0;
+    if i < tok.len() && (tok[i] == b'+' || tok[i] == b'-') {
+        i += 1;
+    }
+    if i >= tok.len() {
+        return true;
+    }
+    // inf / infinity / nan prefixes.
+    const INFINITY: &[u8] = b"infinity";
+    const NAN: &[u8] = b"nan";
+    let rest = &tok[i..];
+    if rest.iter().zip(INFINITY).all(|(&a, &b)| lower(a) == b) && rest.len() <= INFINITY.len() {
+        return true;
+    }
+    if rest.iter().zip(NAN).all(|(&a, &b)| lower(a) == b) && rest.len() <= NAN.len() {
+        return true;
+    }
+    // Hex: 0x[hex digits][.][hex digits][p[sign]digits]
+    if rest.len() >= 2 && rest[0] == b'0' && lower(rest[1]) == b'x' {
+        let mut seen_p = false;
+        let mut seen_point = false;
+        for (k, &b) in rest[2..].iter().enumerate() {
+            match b {
+                b'.' if !seen_point && !seen_p => seen_point = true,
+                b'p' | b'P' if !seen_p => seen_p = true,
+                b'+' | b'-' => {
+                    let prev = rest[2 + k - 1];
+                    if !(prev == b'p' || prev == b'P') {
+                        return false;
+                    }
+                }
+                _ if b.is_ascii_hexdigit() && !seen_p => {}
+                _ if b.is_ascii_digit() => {}
+                _ => return false,
+            }
         }
-        base *= base;
-        n >>= 1;
+        return true;
     }
-    if inv {
-        1.0 / r
-    } else {
-        r
+    // Decimal: digits[.digits][e[sign]digits]
+    let mut seen_e = false;
+    let mut seen_point = false;
+    for (k, &b) in rest.iter().enumerate() {
+        match b {
+            b'0'..=b'9' => {}
+            b'.' if !seen_point && !seen_e => seen_point = true,
+            b'e' | b'E' if !seen_e && k > 0 => seen_e = true,
+            b'+' | b'-' => {
+                if k == 0 {
+                    return false;
+                }
+                let prev = rest[k - 1];
+                if !(prev == b'e' || prev == b'E') {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
     }
+    true
 }

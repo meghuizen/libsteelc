@@ -194,6 +194,20 @@ void steelc_rewind(steelc_FILE *f);
 #define STEELC_SEEK_CUR 1
 #define STEELC_SEEK_END 2
 
+/* stdlib conversions: strtod/strtof are correctly rounded for EVERY
+ * input (exact halfway comparisons), hex floats included; strtof rounds
+ * once on the float grid. errno/ERANGE is TODO (take-charge phase). */
+double steelc_strtod(const char *s, char **endptr);
+float steelc_strtof(const char *s, char **endptr);
+double steelc_atof(const char *s);
+long steelc_strtol(const char *s, char **endptr, int base);
+long long steelc_strtoll(const char *s, char **endptr, int base);
+unsigned long steelc_strtoul(const char *s, char **endptr, int base);
+unsigned long long steelc_strtoull(const char *s, char **endptr, int base);
+int steelc_atoi(const char *s);
+long steelc_atol(const char *s);
+long long steelc_atoll(const char *s);
+
 /* string family (steelc-simdstr) */
 void *steelc_memcpy(void *dst, const void *src, size_t n);
 void *steelc_memset(void *dst, int c, size_t n);

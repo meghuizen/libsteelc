@@ -71,6 +71,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "steelc-strtobench"
+version = "0.1.0"
+dependencies = [
+ "steelc-stdio",
+]
+
+[[package]]
 name = "steelc-sys"
 version = "0.0.1"
 

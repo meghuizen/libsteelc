@@ -20,16 +20,23 @@
 //! wiped before their memory is released; no environment knobs.
 //!
 //! Phase D delivered: printf engine (exact big-limb float formatting,
-//! %n rejected), scanf engine, fopen/ungetc/fseek/ftell. TODO phase E:
-//! exact strtod rounding for scanf floats, %Lf long double, wide-char
-//! streams, fmemopen/open_memstream.
+//! %n rejected), scanf engine, fopen/ungetc/fseek/ftell.
+//! Phase E delivered: strtod/strtof, correctly rounded for every input
+//! (Eisel-Lemire 128-bit fast path with SWAR digit scanning; exact
+//! big-int halfway walk as the rare fallback and as the oracle; hex
+//! floats) and the strtol family; scanf floats route through the same
+//! core. TODO phase F: %Lf (long double), wide-char streams,
+//! fmemopen/open_memstream, errno/ERANGE (take-charge __errno_location).
 #![no_std]
 
+mod big;
 pub mod file;
 pub mod fmt;
 pub mod lock;
+mod pow5;
 pub mod ring;
 pub mod scan;
+pub mod strto;
 
 pub use file::{flush_all, File, DEFAULT_BUF, EOF, FULL, LINE, NONE};
 
