@@ -77,8 +77,15 @@ remote path, zero atomics on the local path.
   randomized from `getrandom(2)` seed material.
 - **Quarantine.** Freed slots enter a per-class ring before becoming
   allocatable again, breaking immediate use-after-free reuse.
-- **Zero-on-free** for small classes. Large allocations are decommitted
-  instead; the kernel re-zeroes on next touch.
+- **Zero-on-free** for small classes — bounded by `ZERO_MAX` (1 KiB) on
+  every free path, owner and cross-shard alike; classes above it are
+  zeroed by calloc at allocation and re-zeroed by the kernel on slab
+  decommit. The bound is the documented policy (SECURITY.md "small
+  classes") and is load-bearing for performance: zeroing whole 4-16 KiB
+  classes on free made malloc_free(4096) 3x slower than the policy path
+  (69 -> 23 ns/op) without adding coverage beyond what calloc and
+  decommit already guarantee. Large allocations are decommitted instead;
+  the kernel re-zeroes on next touch.
 - **Sealed metadata.** The segment radix table and other long-lived allocator
   state are write-protected after initialization (`mprotect`, and `mseal`
   where the kernel has it) — mimalloc v3.7 does the same. Fits the existing

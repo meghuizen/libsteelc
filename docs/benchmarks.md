@@ -34,9 +34,9 @@ ratios are the signal, absolute numbers are noisy:
 - **vs the Rust libcs**: steelc wins most string work (strchr 2.3-3.5x,
   strstr 1.5x, strlen-4096 5.5x vs relibc; memmove 3.5x and snprintf
   4-5x vs c-ward) and ties strcmp with c-ward. c-ward wins strlen-4096
-  (LLVM-vectorized) and bulk memcpy/memset; relibc wins large
-  malloc_free (its dlmalloc keeps the 4 KiB class cached; our hardened
-  path re-protects metadata).
+  (LLVM-vectorized) and bulk memcpy/memset; the table's relibc
+  malloc_free-4096 win predates the zero-on-free bound fix below, which
+  moves steelc ahead of relibc on both malloc sizes.
 - **vs glibc**: strtol already wins; 64 KiB memcpy is DRAM-bound and
   equal. Everything else loses 2-20x for one known reason: the exports
   pin the SWAR instantiation (cabi/src/string.rs "Phase 2: dispatch
@@ -44,11 +44,32 @@ ratios are the signal, absolute numbers are noisy:
   runtime. The SIMD kernels exist generically; the hwcaps RELRO
   dispatch table is the single highest-leverage perf item and is
   already the plan in docs/libm-performance.md (shared sealed table).
-- **malloc**: 25/69 ns vs glibc's 4/9.4 reflects hardening-by-default
-  (sealed metadata, canaries) plus a not-yet-tuned small-class fast
-  path; relibc's 4 KiB number shows caching that class is cheap —
-  worth adopting without weakening hardening (never a hardening
-  trade, CLAUDE.md).
+- **malloc**: 25.2/23.4 ns (was 25.6/69.2 before the zero-on-free bound
+  fix below) vs glibc's 4/9.4 reflects hardening-by-default: per-pair
+  ablation on this host attributes ~6 ns to the two shard lock
+  round-trips, ~8 ns to randomized placement (compute plus the scattered
+  write pattern it forces) and ~4 ns to quarantine bookkeeping over a
+  ~13 ns base path. 64 B ties relibc's dlmalloc (25.2 vs 25.2), 4 KiB
+  now beats it (23.4 vs 24.8). glibc/c-ward run no quarantine, no
+  zero-on-free and no placement randomization; closing further without
+  touching those means the phase-B per-thread magazine (rt TLS hooks),
+  not a hardening trade (CLAUDE.md).
+
+### malloc fast-path fix (2026-12-31)
+
+Profiling the malloc_free pair per size class showed cost scaling
+inversely with slots-per-slab (64 B = 25.2, 4 KiB = 48.3, 16 KiB =
+158.4 ns/op in-crate) while `insecure-perf` was flat at ~13.9 ns. The
+cause was the owner free path zeroing the whole class size for every
+class — the documented policy (SECURITY.md, docs/alloc-design.md) bounds
+zero-on-free to small classes (`ZERO_MAX` = 1 KiB), and the cross-shard
+path already honored that bound. Bounding the owner path the same way
+(alloc/src/heap.rs) made the in-crate pair flat: 64 B 25.1, 4 KiB 24.3,
+16 KiB 24.0 ns/op; cross-libc malloc_free 4096 went 68.9 -> 23.4 ns/op
+and mallocbench churn-mixed-16k 62.1 -> 21.4, bulk-10k 25.6 -> 21.1,
+realloc-grow 92.9 -> 77.1 ns/op. Not a hardening change: >`ZERO_MAX`
+classes are zeroed by calloc at allocation and by the kernel on slab
+decommit, exactly as before on the cross-shard path.
 
 ## c-ward recipe (not in-tree: nightly + crates.io patch)
 
