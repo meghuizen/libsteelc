@@ -122,8 +122,12 @@ impl Tcb {
             return false;
         }
         // SAFETY: tp points at SOME libc's TCB; the magic offset is within
-        // the smallest real-world TCB head, so the read is mapped.
-        unsafe { (*tp).magic == MAGIC }
+        // the smallest real-world TCB head, so the read is mapped. Read
+        // unaligned: a foreign TCB need not satisfy Tcb's align(32).
+        unsafe {
+            let p = (tp as *const u8).add(core::mem::offset_of!(Tcb, magic)) as *const u64;
+            p.read_unaligned() == MAGIC
+        }
     }
 
     /// Fill in a zeroed TCB in place: self pointer and a fresh canary.

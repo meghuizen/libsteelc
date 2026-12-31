@@ -65,7 +65,7 @@ fn wide_equals_byte_after_decode() {
             "x=%d y=%08.3f z=%#x [%s] <%ls> %%",
             vec![
                 V::I(-42i64 as u64),
-                V::F(2.71828),
+                V::F(2.71875), // exact in binary; not a math constant
                 V::I(0xbeef),
                 V::P(bs.as_ptr() as usize),
                 V::P(ws.as_ptr() as usize),
