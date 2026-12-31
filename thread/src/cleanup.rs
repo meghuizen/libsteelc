@@ -66,8 +66,10 @@ pub(crate) fn run_all() {
     }
 }
 
-/// Thread-exit hook: cleanup handlers, then TSD destructors.
+/// Thread-exit hook: cleanup handlers, TSD destructors, then the robust
+/// mutex hand-over walk (musl's pthread_exit order).
 pub(crate) fn thread_exit_hook() {
     run_all();
     crate::tsd::run_dtors();
+    crate::mutex::robust_exit_walk();
 }

@@ -55,9 +55,13 @@ impl Cond {
             None => sys::futex_wait(&self.seq, s),
             Some(abs_ns) => sys::futex_wait_abstime(&self.seq, s, abs_ns, self.clock == 0),
         };
-        m.lock_contended();
+        // A relock error overrides the wait result (musl: the caller must
+        // learn the mutex state — EOWNERDEAD on a robust mutex).
+        let lr = m.lock_contended();
         self.waiters.fetch_sub(1, Ordering::AcqRel);
-        if r == -110 {
+        if lr != 0 {
+            lr
+        } else if r == -110 {
             ETIMEDOUT
         } else {
             0
@@ -93,12 +97,17 @@ impl Cond {
             // SAFETY: a nonzero waiter count means a thread is inside
             // wait() with this mutex, which keeps it alive (POSIX).
             let m = unsafe { &*m };
-            // The requeue landing spot must be marked contended while
-            // held, or a later unlock would skip the wake and strand the
-            // requeued sleepers.
-            m.mark_contended();
-            if sys::futex_requeue(&self.seq, 1, u32::MAX, m.futex_word(), s) >= 0 {
-                return 0;
+            // PI/pshared mutexes are never requeue targets (musl gates on
+            // the same bits): FUTEX_UNLOCK_PI wakes no plain sleepers,
+            // and our cond futexes are private. Fall through to wake-all.
+            if m.requeue_ok() {
+                // The requeue landing spot must be marked contended while
+                // held, or a later unlock would skip the wake and strand
+                // the requeued sleepers.
+                m.mark_contended();
+                if sys::futex_requeue(&self.seq, 1, u32::MAX, m.futex_word(), s) >= 0 {
+                    return 0;
+                }
             }
         }
         sys::futex_wake(&self.seq, u32::MAX);

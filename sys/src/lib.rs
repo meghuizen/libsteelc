@@ -29,6 +29,8 @@ pub mod mman {
     pub const PROT_READ: usize = 1;
     /// Writable.
     pub const PROT_WRITE: usize = 2;
+    /// Writes are visible to other mappers (fork-shared memory).
+    pub const MAP_SHARED: usize = 0x01;
     /// Private copy-on-write mapping.
     pub const MAP_PRIVATE: usize = 0x02;
     /// Place the mapping exactly at the given address.

@@ -721,10 +721,10 @@ const LIBC_TEST_SUBSET: &[&str] = &[
     "fnmatch",
     "time",
     // pthread core. No pthread_rwlock functional test exists upstream
-    // (rwlock is covered by thread/tests/pthread.rs); pthread_robust and
-    // pthread_mutex_pi need robust+PI combos and PI type semantics
-    // (TODO phase 2).
+    // (rwlock is covered by thread/tests/pthread.rs).
     "pthread_mutex",
+    "pthread_mutex_pi",
+    "pthread_robust",
     "pthread_cond",
     "pthread_tsd",
     "sem_init",

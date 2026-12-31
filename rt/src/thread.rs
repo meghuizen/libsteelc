@@ -123,6 +123,15 @@ pub fn exit_thread(retval: usize) -> ! {
         // forced SIGSEGV (observed: SI_KERNEL, si_addr=NULL).
         // SAFETY: same area/len as the registration at thread start.
         unsafe { sys::rseq_unregister((*tcb).rseq.0.as_mut_ptr(), 32) };
+        // Same for the robust list: its head lives in this TCB, and the
+        // kernel would walk it at exit, after the munmap. The exit hook
+        // (pthread layer) already handed every held robust mutex over in
+        // userspace, so the list is empty — unregister it (musl does the
+        // same before __unmapself).
+        // SAFETY: the kernel accepts a null head (clears the registration).
+        if unsafe { (*tcb).robust_registered } {
+            unsafe { sys::set_robust_list(core::ptr::null_mut()) };
+        }
         // SAFETY: our whole stack lies inside the mapping; unmapself exits
         // without touching the stack after the munmap.
         unsafe { arch::unmapself((*tcb).map_base, (*tcb).map_len) };

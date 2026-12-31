@@ -77,7 +77,7 @@ fn mutex_trylock_contract() {
     let m: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
     assert_eq!(m.trylock(), 0);
     assert_eq!(m.trylock(), EBUSY);
-    assert_eq!(m.destroy(), EBUSY, "destroy of a locked mutex");
+    assert_eq!(m.destroy(), 0, "musl's destroy always returns 0");
     assert_eq!(m.unlock(), 0);
     assert_eq!(m.trylock(), 0);
     m.unlock();
@@ -472,21 +472,18 @@ static ROB: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
 
 extern "C" fn rob_dier(_: *mut u8) -> *mut u8 {
     assert_eq!(ROB.lock(), 0);
-    pthread::exit(core::ptr::null_mut()) // dies holding it; kernel marks OWNER_DIED
+    pthread::exit(core::ptr::null_mut()) // dies holding it; the exit walk marks OWNER_DIED
 }
 
 // Robust operations need a TCB of ours (the robust-list head lives in
 // it), so the verifying side also runs on an rt-spawned thread, never on
 // the harness thread, whose TCB belongs to the host libc. Returns a
-// failed stage number; 0 = ok, 99 = skip (under qemu-user
-// set_robust_list is ENOSYS, the kernel never marks OWNER_DIED, and a
-// plain lock would sleep forever — hence trylock).
+// failed stage number; 0 = ok. The userspace exit walk makes owner-death
+// delivery work everywhere, qemu-user included (set_robust_list being
+// ENOSYS there only loses the pshared process-death backstop).
 extern "C" fn rob_claimer(_: *mut u8) -> *mut u8 {
     match ROB.trylock() {
         EOWNERDEAD => {}
-        // EBUSY: no kernel walk (qemu-user). EDEADLK: same, plus the
-        // kernel reused the dier's tid for this thread.
-        steelc_thread::EBUSY | steelc_thread::EDEADLK => return code(99),
         _ => return code(1),
     }
     if ROB.consistent() != 0 {
@@ -522,10 +519,6 @@ fn robust_mutex_owner_death() {
     );
     let mut ret: *mut u8 = core::ptr::null_mut();
     assert_eq!(unsafe { pthread::join(t, Some(&mut ret)) }, 0);
-    if ret as usize == 99 {
-        eprintln!("skipping: kernel robust-list walk unavailable (qemu-user)");
-        return;
-    }
     assert_eq!(ret as usize, 0, "robust claim stage failed");
 }
 
@@ -539,9 +532,6 @@ extern "C" fn rob2_dier(_: *mut u8) -> *mut u8 {
 extern "C" fn rob2_claimer(_: *mut u8) -> *mut u8 {
     match ROB2.trylock() {
         EOWNERDEAD => {}
-        // EBUSY: no kernel walk (qemu-user). EDEADLK: same, plus the
-        // kernel reused the dier's tid for this thread.
-        steelc_thread::EBUSY | steelc_thread::EDEADLK => return code(99),
         _ => return code(1),
     }
     // Unlock WITHOUT consistent(): permanently unrecoverable.
@@ -575,10 +565,6 @@ fn robust_mutex_poisons_without_consistent() {
     );
     let mut ret: *mut u8 = core::ptr::null_mut();
     assert_eq!(unsafe { pthread::join(t, Some(&mut ret)) }, 0);
-    if ret as usize == 99 {
-        eprintln!("skipping: kernel robust-list walk unavailable (qemu-user)");
-        return;
-    }
     assert_eq!(ret as usize, 0, "poison stage failed");
 }
 
@@ -745,4 +731,338 @@ fn attr_getters_resolve_defaults() {
     a.guard_size = 0;
     assert_eq!(a.effective_stack_size(), 1024 * 1024);
     assert_eq!(a.effective_guard_size(), 0);
+}
+
+// --- robust/PI combinations (phase 2) ---------------------------------------
+
+use steelc_thread::mutex::{ERRORCHECK, PSHARED, RECURSIVE};
+use steelc_thread::{EDEADLK, EPERM};
+
+static ROB_REC: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+
+extern "C" fn rob_rec_dier(_: *mut u8) -> *mut u8 {
+    assert_eq!(ROB_REC.lock(), 0);
+    assert_eq!(ROB_REC.lock(), 0, "recursive relock before dying");
+    pthread::exit(core::ptr::null_mut()) // dies at depth 2
+}
+
+extern "C" fn rob_rec_claimer(_: *mut u8) -> *mut u8 {
+    // Owner death resets the recursion count: the claim is depth 1.
+    if ROB_REC.lock() != EOWNERDEAD {
+        return code(1);
+    }
+    if ROB_REC.lock() != 0 {
+        return code(2); // recursive relock on the claimed mutex
+    }
+    if ROB_REC.consistent() != 0 {
+        return code(3);
+    }
+    if ROB_REC.unlock() != 0 || ROB_REC.unlock() != 0 {
+        return code(4); // exactly two unlocks release it
+    }
+    if ROB_REC.trylock() != 0 {
+        return code(5); // consistent mutex is normal again
+    }
+    if ROB_REC.unlock() != 0 {
+        return code(6);
+    }
+    core::ptr::null_mut()
+}
+
+#[test]
+fn robust_recursive_owner_death() {
+    unsafe {
+        let m = &ROB_REC as *const _ as *mut Mutex;
+        assert_eq!((*m).init(ROBUST | RECURSIVE), 0);
+    }
+    let mut t = 0usize;
+    assert_eq!(
+        pthread::create(&mut t, None, rob_rec_dier, core::ptr::null_mut()),
+        0
+    );
+    assert_eq!(unsafe { pthread::join(t, None) }, 0);
+    assert_eq!(
+        pthread::create(&mut t, None, rob_rec_claimer, core::ptr::null_mut()),
+        0
+    );
+    let mut ret: *mut u8 = core::ptr::null_mut();
+    assert_eq!(unsafe { pthread::join(t, Some(&mut ret)) }, 0);
+    assert_eq!(ret as usize, 0, "robust+recursive stage failed");
+}
+
+static ROB_EC: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+
+extern "C" fn rob_ec_dier(_: *mut u8) -> *mut u8 {
+    assert_eq!(ROB_EC.lock(), 0);
+    pthread::exit(core::ptr::null_mut())
+}
+
+extern "C" fn rob_ec_claimer(_: *mut u8) -> *mut u8 {
+    if ROB_EC.lock() != EOWNERDEAD {
+        return code(1);
+    }
+    if ROB_EC.lock() != EDEADLK {
+        return code(2); // errorcheck still detects the relock
+    }
+    if ROB_EC.consistent() != 0 {
+        return code(3);
+    }
+    if ROB_EC.unlock() != 0 {
+        return code(4);
+    }
+    if ROB_EC.unlock() != EPERM {
+        return code(5); // errorcheck still detects the double unlock
+    }
+    core::ptr::null_mut()
+}
+
+#[test]
+fn robust_errorcheck_owner_death() {
+    unsafe {
+        let m = &ROB_EC as *const _ as *mut Mutex;
+        assert_eq!((*m).init(ROBUST | ERRORCHECK), 0);
+    }
+    let mut t = 0usize;
+    assert_eq!(
+        pthread::create(&mut t, None, rob_ec_dier, core::ptr::null_mut()),
+        0
+    );
+    assert_eq!(unsafe { pthread::join(t, None) }, 0);
+    assert_eq!(
+        pthread::create(&mut t, None, rob_ec_claimer, core::ptr::null_mut()),
+        0
+    );
+    let mut ret: *mut u8 = core::ptr::null_mut();
+    assert_eq!(unsafe { pthread::join(t, Some(&mut ret)) }, 0);
+    assert_eq!(ret as usize, 0, "robust+errorcheck stage failed");
+}
+
+static ROB_W: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+static ROB_W_HELD: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn rob_w_dier(_: *mut u8) -> *mut u8 {
+    assert_eq!(ROB_W.lock(), 0);
+    ROB_W_HELD.store(1, Ordering::Release);
+    // Give the claimer time to park on the lock, then die holding it:
+    // the exit walk must wake the SLEEPING waiter with EOWNERDEAD.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    pthread::exit(core::ptr::null_mut())
+}
+
+extern "C" fn rob_w_claimer(_: *mut u8) -> *mut u8 {
+    while ROB_W_HELD.load(Ordering::Acquire) == 0 {
+        std::thread::yield_now();
+    }
+    if ROB_W.lock() != EOWNERDEAD {
+        return code(1); // blocked across the owner's death
+    }
+    if ROB_W.consistent() != 0 {
+        return code(2);
+    }
+    if ROB_W.unlock() != 0 {
+        return code(3);
+    }
+    core::ptr::null_mut()
+}
+
+#[test]
+fn robust_owner_death_wakes_blocked_waiter() {
+    unsafe {
+        let m = &ROB_W as *const _ as *mut Mutex;
+        assert_eq!((*m).init(ROBUST), 0);
+    }
+    let mut dier = 0usize;
+    let mut claimer = 0usize;
+    assert_eq!(
+        pthread::create(&mut dier, None, rob_w_dier, core::ptr::null_mut()),
+        0
+    );
+    assert_eq!(
+        pthread::create(&mut claimer, None, rob_w_claimer, core::ptr::null_mut()),
+        0
+    );
+    assert_eq!(unsafe { pthread::join(dier, None) }, 0);
+    let mut ret: *mut u8 = core::ptr::null_mut();
+    assert_eq!(unsafe { pthread::join(claimer, Some(&mut ret)) }, 0);
+    assert_eq!(ret as usize, 0, "waiter wake stage failed");
+}
+
+#[test]
+fn pi_errorcheck_relock_returns_edeadlk() {
+    let mut m: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+    assert_eq!(m.init(PRIO_INHERIT | ERRORCHECK), 0);
+    assert_eq!(m.unlock(), EPERM, "unlock while unowned");
+    assert_eq!(m.lock(), 0);
+    assert_eq!(m.lock(), EDEADLK, "the kernel's EDEADLK surfaces");
+    assert_eq!(m.trylock(), steelc_thread::EBUSY);
+    assert_eq!(m.unlock(), 0);
+    assert_eq!(m.unlock(), EPERM);
+}
+
+#[test]
+fn pi_recursive_relock_counts() {
+    let mut m: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+    assert_eq!(m.init(PRIO_INHERIT | RECURSIVE), 0);
+    assert_eq!(m.lock(), 0);
+    assert_eq!(m.lock(), 0);
+    assert_eq!(m.trylock(), 0);
+    assert_eq!(m.unlock(), 0);
+    assert_eq!(m.unlock(), 0);
+    assert_eq!(m.unlock(), 0);
+    assert_eq!(m.unlock(), EPERM, "fully released");
+}
+
+#[test]
+fn pi_normal_relock_deadlocks_until_deadline() {
+    // A PI NORMAL relock must DEADLOCK (musl converts the kernel's
+    // EDEADLK into a sleep); timedlock bounds the sleep so the suite can
+    // observe it.
+    let mut m: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+    assert_eq!(m.init(PRIO_INHERIT), 0);
+    assert_eq!(m.lock(), 0);
+    let deadline = steelc_sys::clock_gettime_ns(steelc_sys::CLOCK_REALTIME) + 80_000_000;
+    let t0 = std::time::Instant::now();
+    assert_eq!(
+        m.timedlock(deadline),
+        ETIMEDOUT,
+        "relock slept, not errored"
+    );
+    assert!(t0.elapsed().as_millis() >= 60, "returned too early");
+    assert_eq!(m.unlock(), 0);
+}
+
+static PI_ROB: Mutex = unsafe { core::mem::transmute([0u8; 40]) };
+
+extern "C" fn pi_rob_dier(_: *mut u8) -> *mut u8 {
+    assert_eq!(PI_ROB.lock(), 0);
+    pthread::exit(core::ptr::null_mut())
+}
+
+extern "C" fn pi_rob_claimer(_: *mut u8) -> *mut u8 {
+    if PI_ROB.lock() != EOWNERDEAD {
+        return code(1);
+    }
+    if PI_ROB.consistent() != 0 {
+        return code(2);
+    }
+    if PI_ROB.unlock() != 0 {
+        return code(3);
+    }
+    if PI_ROB.lock() != 0 {
+        return code(4); // recovered: locks normally again
+    }
+    // Second cycle: unlock WITHOUT consistent must poison it.
+    if PI_ROB.unlock() != 0 {
+        return code(5);
+    }
+    core::ptr::null_mut()
+}
+
+extern "C" fn pi_rob_dier2(_: *mut u8) -> *mut u8 {
+    assert_eq!(PI_ROB.lock(), 0);
+    pthread::exit(core::ptr::null_mut())
+}
+
+extern "C" fn pi_rob_poisoner(_: *mut u8) -> *mut u8 {
+    if PI_ROB.lock() != EOWNERDEAD {
+        return code(1);
+    }
+    if PI_ROB.unlock() != 0 {
+        return code(2); // no consistent(): poison
+    }
+    if PI_ROB.lock() != ENOTRECOVERABLE {
+        return code(3);
+    }
+    if PI_ROB.trylock() != ENOTRECOVERABLE {
+        return code(4);
+    }
+    core::ptr::null_mut()
+}
+
+#[test]
+fn pi_robust_owner_death_and_poison() {
+    unsafe {
+        let m = &PI_ROB as *const _ as *mut Mutex;
+        assert_eq!((*m).init(ROBUST | PRIO_INHERIT), 0);
+    }
+    let mut t = 0usize;
+    let mut ret: *mut u8 = core::ptr::null_mut();
+    for (f, what) in [
+        (pi_rob_dier as extern "C" fn(*mut u8) -> *mut u8, "dier"),
+        (pi_rob_claimer, "claimer"),
+        (pi_rob_dier2, "dier2"),
+        (pi_rob_poisoner, "poisoner"),
+    ] {
+        assert_eq!(pthread::create(&mut t, None, f, core::ptr::null_mut()), 0);
+        assert_eq!(unsafe { pthread::join(t, Some(&mut ret)) }, 0);
+        assert_eq!(ret as usize, 0, "robust+PI stage failed: {what}");
+    }
+}
+
+// pshared robust across fork: the child dies holding the mutex in shared
+// memory; the KERNEL robust walk (process death — the userspace exit walk
+// never runs) must mark OWNER_DIED for the parent. Needs a real kernel:
+// under qemu-user set_robust_list is ENOSYS, so the child's registration
+// fails and the parent sees EBUSY — skip (99).
+extern "C" fn fork_rob(_: *mut u8) -> *mut u8 {
+    let map = unsafe {
+        steelc_sys::mmap(
+            core::ptr::null_mut(),
+            4096,
+            steelc_sys::mman::PROT_READ | steelc_sys::mman::PROT_WRITE,
+            steelc_sys::mman::MAP_SHARED | steelc_sys::mman::MAP_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
+    if map < 0 {
+        return code(1);
+    }
+    let m = unsafe { &mut *(map as *mut Mutex) };
+    if m.init(ROBUST | PSHARED) != 0 {
+        return code(2);
+    }
+    let pid = steelc_rt::fork::fork();
+    if pid < 0 {
+        return code(3);
+    }
+    if pid == 0 {
+        // Child: take the mutex, die without unlocking (process exit, so
+        // no exit walk — only the kernel walk can hand it over).
+        let r = m.trylock();
+        steelc_sys::exit_group(if r == 0 { 0 } else { 10 });
+    }
+    let mut status = 0i32;
+    if steelc_sys::wait4(pid, &mut status, 0) != pid {
+        return code(4);
+    }
+    match m.trylock() {
+        EOWNERDEAD => {}
+        steelc_thread::EBUSY => return code(99), // no kernel walk (qemu-user)
+        _ => return code(5),
+    }
+    if m.consistent() != 0 {
+        return code(6);
+    }
+    if m.unlock() != 0 {
+        return code(7);
+    }
+    unsafe { steelc_sys::munmap(map as *mut u8, 4096) };
+    core::ptr::null_mut()
+}
+
+#[test]
+fn pshared_robust_across_fork() {
+    let mut t = 0usize;
+    assert_eq!(
+        pthread::create(&mut t, None, fork_rob, core::ptr::null_mut()),
+        0
+    );
+    let mut ret: *mut u8 = core::ptr::null_mut();
+    assert_eq!(unsafe { pthread::join(t, Some(&mut ret)) }, 0);
+    if ret as usize == 99 {
+        eprintln!("skipping: kernel robust-list walk unavailable (qemu-user)");
+        return;
+    }
+    assert_eq!(ret as usize, 0, "pshared fork stage failed");
 }
