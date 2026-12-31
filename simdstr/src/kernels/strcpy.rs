@@ -6,6 +6,7 @@ use crate::Lanes;
 ///
 /// # Safety
 /// `src` NUL-terminated; `dst` has strlen(src)+1 bytes; no overlap.
+#[inline(always)]
 pub unsafe fn stpcpy<L: Lanes>(dst: *mut u8, src: *const u8) -> usize {
     // SAFETY: caller contract.
     unsafe {

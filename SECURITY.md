@@ -18,6 +18,16 @@ Principle: every hardening measure is on by default; performance modes are opt-i
   Never a default; shipping artifacts build without it.
 - Entropy: getrandom(2) only.
 - crypt(): yescrypt and bcrypt; DES/MD5 verify-only.
+- SIMD dispatch: the string kernels' function-pointer table (simdstr's
+  hwcaps dispatch, x86_64) lives in `.data.rel.ro`. The boot path fills it
+  once from CPUID (AVX2 gated on OS ymm state via xgetbv) BEFORE the
+  PT_GNU_RELRO re-protect + mseal — after bring-up there are no writable
+  function pointers. Hardware-derived, never environment-derived: no env
+  variable selects a kernel, so there is nothing for AT_SECURE to filter.
+  Hosted builds (host libc owns boot) keep the table writable but
+  upgrade it only in a pre-main constructor; its compile-time default
+  (SSE2 baseline) is always correct, so a missed init can never select
+  an unsupported kernel.
 
 ## The post-quantum boundary
 

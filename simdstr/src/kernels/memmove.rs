@@ -6,6 +6,7 @@ use crate::Lanes;
 
 /// # Safety
 /// `dst` and `src` are each valid for `n` bytes (they may overlap).
+#[inline(always)]
 pub unsafe fn memmove<L: Lanes>(dst: *mut u8, src: *const u8, n: usize) {
     if n == 0 || core::ptr::eq(dst, src as *mut u8) {
         return;

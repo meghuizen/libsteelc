@@ -68,10 +68,28 @@ pub fn ispunct(c: i32) -> bool {
     isgraph(c) && !isalnum(c)
 }
 
+/// Flat case-mapping tables: tolower/toupper are the inner loop of case-
+/// folding scans, so they pay for a single bounds check + table load per
+/// char instead of compare chains. Semantics identical to musl: only A-Z
+/// resp. a-z map, everything else (including EOF and 128..=255) is
+/// identity.
+const CASE_TABLES: ([u8; 256], [u8; 256]) = {
+    let mut lo = [0u8; 256];
+    let mut up = [0u8; 256];
+    let mut i = 0;
+    while i < 256 {
+        let b = i as u8;
+        lo[i] = if b.is_ascii_uppercase() { b | 32 } else { b };
+        up[i] = if b.is_ascii_lowercase() { b & !32 } else { b };
+        i += 1;
+    }
+    (lo, up)
+};
+
 /// tolower(3): identity outside A-Z (musl).
 pub fn tolower(c: i32) -> i32 {
-    if isupper(c) {
-        c | 32
+    if (c as u32) < 256 {
+        CASE_TABLES.0[c as usize] as i32
     } else {
         c
     }
@@ -79,8 +97,8 @@ pub fn tolower(c: i32) -> i32 {
 
 /// toupper(3): identity outside a-z (musl).
 pub fn toupper(c: i32) -> i32 {
-    if islower(c) {
-        c & !32
+    if (c as u32) < 256 {
+        CASE_TABLES.1[c as usize] as i32
     } else {
         c
     }

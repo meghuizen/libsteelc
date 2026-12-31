@@ -7,6 +7,7 @@ use crate::Lanes;
 ///
 /// # Safety
 /// `s` points to a NUL-terminated string.
+#[inline(always)]
 pub unsafe fn strchrnul<L: Lanes>(s: *const u8, c: u8) -> usize {
     let zero = L::splat(0);
     let needle = L::splat(c);
@@ -20,7 +21,8 @@ pub unsafe fn strchrnul<L: Lanes>(s: *const u8, c: u8) -> usize {
         }
         i += 1;
     }
-    loop {
+    // Single vectors up to the 4*WIDTH block boundary (at most 3).
+    while !(s as usize + i).is_multiple_of(4 * L::WIDTH) {
         // SAFETY: aligned load; the string is mapped up to and including
         // its NUL and an aligned read stays on its page.
         let v = unsafe { L::load_aligned(s.add(i)) };
@@ -30,6 +32,28 @@ pub unsafe fn strchrnul<L: Lanes>(s: *const u8, c: u8) -> usize {
         }
         i += L::WIDTH;
     }
+    loop {
+        // SAFETY: s+i is 4*WIDTH-aligned and byte i is inside the string,
+        // so the whole self-aligned block shares byte i's page (4*WIDTH
+        // divides the page size) and is readable (see strlen.rs).
+        let vs = unsafe {
+            [
+                L::load_aligned(s.add(i)),
+                L::load_aligned(s.add(i + L::WIDTH)),
+                L::load_aligned(s.add(i + 2 * L::WIDTH)),
+                L::load_aligned(s.add(i + 3 * L::WIDTH)),
+            ]
+        };
+        if L::eq_any4(vs, needle) || L::eq_any4(vs, zero) {
+            for (k, v) in vs.into_iter().enumerate() {
+                let m = v.eq_mask(needle) | v.eq_mask(zero);
+                if m != 0 {
+                    return i + k * L::WIDTH + L::first_match(m);
+                }
+            }
+        }
+        i += 4 * L::WIDTH;
+    }
 }
 
 /// strrchr(3): offset of the LAST `c` (or of the NUL when c == 0),
@@ -37,6 +61,7 @@ pub unsafe fn strchrnul<L: Lanes>(s: *const u8, c: u8) -> usize {
 ///
 /// # Safety
 /// `s` points to a NUL-terminated string.
+#[inline(always)]
 pub unsafe fn strrchr<L: Lanes>(s: *const u8, c: u8) -> Option<usize> {
     let mut last = None;
     let mut i = 0;
@@ -62,6 +87,7 @@ pub unsafe fn strrchr<L: Lanes>(s: *const u8, c: u8) -> Option<usize> {
 ///
 /// # Safety
 /// `s` is valid for `n` readable bytes.
+#[inline(always)]
 pub unsafe fn memrchr<L: Lanes>(s: *const u8, c: u8, n: usize) -> Option<usize> {
     let needle = L::splat(c);
     let mut i = n;

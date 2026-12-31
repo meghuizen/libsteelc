@@ -1,17 +1,51 @@
-//! Wide (wchar_t = u32) kernels. Scalar: wide strings are off the hot
-//! path (UTF-8 is where cycles go); correct and simple first, SWAR over
-//! u32 lanes is a phase 2 note. Load-safety case: element loads only,
-//! never past the NUL element or the proven n.
+//! Wide (wchar_t = u32) kernels. The scan kernels (wcslen, wcschrnul,
+//! wmemchr) are SWAR over u64 words — two u32 lanes per word, Mycroft
+//! zero-detection per lane — so the portable default is fast on every
+//! arch. The rest stays scalar: off the hot path (UTF-8 is where cycles
+//! go). Load-safety case: element loads inside the string, plus ALIGNED
+//! u64 loads only (an aligned word never crosses a page), exactly the
+//! byte kernels' argument.
+
+/// Per-u32-lane Mycroft zero detect in a u64: a bit set in a lane's MSB
+/// iff that lane is zero (no false positives for u32 lanes: the borrow
+/// out of a nonzero lane cannot set that lane's own MSB unless the lane
+/// is zero; a borrow INTO the high lane from the low lane can only
+/// happen when the low lane is zero, which already stops the scan at
+/// the lower index, so the first set bit is always genuine).
+#[inline(always)]
+fn zero_lanes(w: u64) -> u64 {
+    w.wrapping_sub(0x0000_0001_0000_0001) & !w & 0x8000_0000_8000_0000
+}
+
+/// Lane index (0 or 1, in memory order) of the first set MSB in a
+/// `zero_lanes`-style mask of a little-endian-normalized word.
+#[inline(always)]
+fn first_lane(m: u64) -> usize {
+    (m.trailing_zeros() / 32) as usize
+}
 
 /// # Safety
-/// `s` points to a 0-terminated u32 string.
+/// `s` points to a 0-terminated u32 string (4-byte aligned, as wchar_t).
 pub unsafe fn wcslen(s: *const u32) -> usize {
     let mut i = 0;
-    // SAFETY: inside the string until its terminator.
-    while unsafe { *s.add(i) } != 0 {
-        i += 1;
+    // One element of prologue reaches u64 alignment (s is 4-aligned).
+    if !(s as usize).is_multiple_of(8) {
+        // SAFETY: the first element is inside the string.
+        if unsafe { *s } == 0 {
+            return 0;
+        }
+        i = 1;
     }
-    i
+    loop {
+        // SAFETY: s+i is 8-aligned and element i is inside the string;
+        // an aligned u64 read never crosses a page boundary.
+        let w = u64::to_le(unsafe { s.add(i).cast::<u64>().read() });
+        let m = zero_lanes(w);
+        if m != 0 {
+            return i + first_lane(m);
+        }
+        i += 2;
+    }
 }
 
 /// wcscmp as <0/0/>0, comparing wchar_t values (musl compares as wchar_t,
@@ -56,16 +90,30 @@ pub unsafe fn wcsncmp(a: *const u32, b: *const u32, n: usize) -> i32 {
 /// Offset of the first `c`, or of the terminator (wcschrnul shape).
 ///
 /// # Safety
-/// `s` is a 0-terminated u32 string.
+/// `s` is a 0-terminated u32 string (4-byte aligned, as wchar_t).
 pub unsafe fn wcschrnul(s: *const u32, c: u32) -> usize {
     let mut i = 0;
-    loop {
-        // SAFETY: inside the string.
-        let x = unsafe { *s.add(i) };
+    if !(s as usize).is_multiple_of(8) {
+        // SAFETY: the first element is inside the string.
+        let x = unsafe { *s };
         if x == c || x == 0 {
-            return i;
+            return 0;
         }
-        i += 1;
+        i = 1;
+    }
+    let splat = (c as u64) << 32 | c as u64;
+    loop {
+        // SAFETY: s+i is 8-aligned and element i is inside the string;
+        // an aligned u64 read never crosses a page boundary.
+        let w = u64::to_le(unsafe { s.add(i).cast::<u64>().read() });
+        // OR of two per-lane masks: each mask's lowest set bit is
+        // genuine (see zero_lanes), so the OR's lowest bit is the
+        // earliest stop.
+        let m = zero_lanes(w) | zero_lanes(w ^ splat);
+        if m != 0 {
+            return i + first_lane(m);
+        }
+        i += 2;
     }
 }
 
@@ -92,8 +140,35 @@ pub unsafe fn wcsrchr(s: *const u32, c: u32) -> Option<usize> {
 /// # Safety
 /// `s` valid for `n` elements.
 pub unsafe fn wmemchr(s: *const u32, c: u32, n: usize) -> Option<usize> {
+    let mut i = 0;
+    if n == 0 {
+        return None;
+    }
+    if !(s as usize).is_multiple_of(8) {
+        // SAFETY: n >= 1.
+        if unsafe { *s } == c {
+            return Some(0);
+        }
+        i = 1;
+    }
+    let splat = (c as u64) << 32 | c as u64;
+    while i + 2 <= n {
+        // SAFETY: elements i..i+2 proven by the loop bound; 8-aligned.
+        let w = u64::to_le(unsafe { s.add(i).cast::<u64>().read() });
+        let m = zero_lanes(w ^ splat);
+        if m != 0 {
+            return Some(i + first_lane(m));
+        }
+        i += 2;
+    }
     // SAFETY: i < n.
-    (0..n).find(|&i| unsafe { *s.add(i) } == c)
+    while i < n {
+        if unsafe { *s.add(i) } == c {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 /// # Safety
