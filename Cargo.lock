@@ -64,6 +64,10 @@ dependencies = [
 [[package]]
 name = "steelc-ld"
 version = "0.0.1"
+dependencies = [
+ "steelc-rt",
+ "steelc-sys",
+]
 
 [[package]]
 name = "steelc-mallocbench"

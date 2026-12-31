@@ -29,6 +29,8 @@ pub mod mman {
     pub const PROT_READ: usize = 1;
     /// Writable.
     pub const PROT_WRITE: usize = 2;
+    /// Executable (never combined with PROT_WRITE anywhere in libsteelc).
+    pub const PROT_EXEC: usize = 4;
     /// Private copy-on-write mapping.
     pub const MAP_PRIVATE: usize = 0x02;
     /// Place the mapping exactly at the given address.
@@ -251,6 +253,23 @@ pub unsafe fn open_ro(path: *const u8) -> isize {
             path as usize,
             O_CLOEXEC,
             0,
+            0,
+            0,
+        )
+    }
+}
+
+/// Raw pread64(2): read at an absolute offset without moving the file
+/// position. Returns bytes read or -errno.
+pub fn pread(fd: isize, buf: &mut [u8], off: u64) -> isize {
+    // SAFETY: the kernel writes at most `buf.len()` bytes into `buf`.
+    unsafe {
+        arch::syscall6(
+            arch::nr::PREAD64,
+            fd as usize,
+            buf.as_mut_ptr() as usize,
+            buf.len(),
+            off as usize,
             0,
             0,
         )
