@@ -23,6 +23,7 @@ mod process;
 mod pthread;
 mod pwd;
 mod regex;
+mod search;
 mod semaphore;
 pub mod setjmp;
 mod signal;

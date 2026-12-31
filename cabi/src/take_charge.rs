@@ -473,6 +473,21 @@ alias! {
     __dn_expand => steelc_dn_expand;
     _pthread_cleanup_push => _steelc_pthread_cleanup_push;
     _pthread_cleanup_pop => _steelc_pthread_cleanup_pop;
+    tsearch => steelc_tsearch;
+    tfind => steelc_tfind;
+    tdelete => steelc_tdelete;
+    twalk => steelc_twalk;
+    tdestroy => steelc_tdestroy;
+    hcreate => steelc_hcreate;
+    hcreate_r => steelc_hcreate_r;
+    hdestroy => steelc_hdestroy;
+    hdestroy_r => steelc_hdestroy_r;
+    hsearch => steelc_hsearch;
+    hsearch_r => steelc_hsearch_r;
+    lsearch => steelc_lsearch;
+    lfind => steelc_lfind;
+    insque => steelc_insque;
+    remque => steelc_remque;
 }
 
 // libm (steelc-math): the full double+float phase-1 surface.

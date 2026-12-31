@@ -25,6 +25,7 @@ pub mod pwd;
 pub mod qsort;
 pub mod rand;
 pub mod random;
+pub mod search;
 pub mod sigstr;
 pub mod time;
 pub(crate) mod wctables;
