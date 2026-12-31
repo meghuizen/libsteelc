@@ -318,6 +318,35 @@ pub const SOCKET_FAMILY: &[&str] = &[
     "inet_netof",
 ];
 
+/// netdb family: the resolver (steelc-dns) surface — getaddrinfo and
+/// friends, the legacy hostent/servent API and the res_* entry points.
+pub const NETDB_FAMILY: &[&str] = &[
+    "getaddrinfo",
+    "freeaddrinfo",
+    "getnameinfo",
+    "gai_strerror",
+    "h_errno",
+    "__h_errno_location",
+    "herror",
+    "hstrerror",
+    "gethostbyname",
+    "gethostbyname2",
+    "gethostbyname_r",
+    "gethostbyname2_r",
+    "gethostbyaddr",
+    "gethostbyaddr_r",
+    "getservbyname",
+    "getservbyname_r",
+    "getservbyport",
+    "getservbyport_r",
+    "res_init",
+    "res_query",
+    "res_search",
+    "res_mkquery",
+    "res_send",
+    "dn_expand",
+];
+
 /// time.h family.
 pub const TIME_FAMILY: &[&str] = &[
     "time",

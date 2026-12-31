@@ -6,7 +6,7 @@ in-repo working copy.
 
 ## Layers (dependencies point strictly downward)
 
-C software -> cabi -> { alloc, simdstr, stdio, math, thread, net } -> rt -> sys -> kernel.
+C software -> cabi -> { alloc, simdstr, stdio, math, thread, net, dns } -> rt -> sys -> kernel.
 `abi` is the only shared crate (the contract, no logic). `ld` stands beside the
 stack (uses only sys) and is a separate artifact. `compat-glibc` is a separate
 package, never part of libc.so.

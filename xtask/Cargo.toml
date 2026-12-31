@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+# `cargo xtask` must keep running the orchestrator, not the dnsstub
+# helper binary (used by the resolver smoke).
+default-run = "xtask"
 
 [lints]
 workspace = true

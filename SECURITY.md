@@ -28,9 +28,62 @@ hybrid X25519+ML-KEM handshake) is release-blocking.
 
 ## Fuzzing
 
-Targets under `fuzz/fuzz_targets`: printf format parser, strtod, DNS answer
-parser, ld.so reloc parser. Corpus lives in the repo;
+Targets under `fuzz/fuzz_targets`: printf format parser, strtod, DNS wire
+parser (`dns_parse`), resolv.conf/nsswitch.conf (`resolv_conf`),
+hosts/services (`hosts_parse`), ld.so reloc parser. Corpus lives in the repo;
 `cargo xtask fuzz --budget <min>` runs in CI.
+
+## DNS resolver threat model
+
+The resolver (`dns/`, exported through `cabi` as getaddrinfo/getnameinfo,
+the hostent/servent legacy API and `res_*`) assumes a hostile network and
+hostile configuration files.
+
+Spoofing (off-path answer injection) — layered mitigations, all on by
+default:
+
+- Query IDs from `getrandom(2)` (never clock-derived).
+- Source port randomization: a fresh kernel-chosen ephemeral port per
+  lookup.
+- DNS 0x20 (qname case randomization): queries randomize the case of the
+  qname; answers must echo the question byte-for-byte or they are
+  dropped. `STEELC_DNS_0X20=0` downgrades the check to case-insensitive
+  matching for broken middleboxes (documented opt-OUT of hardening).
+- DNS Cookies (RFC 7873): every query carries a random client cookie in
+  an EDNS0 OPT record (UDP payload size 1232, the DNS-flag-day value —
+  small enough to avoid fragmentation-based attacks).
+- Answers must come from a configured nameserver address, match the
+  query ID and the question section, and parse within packet bounds.
+
+Parser bounds (`dns/src/wire.rs`): every length is distrusted; name
+decompression accepts backwards pointers only, with a hard 128-jump
+budget and the RFC name-length cap; no recursion, no unsafe code in the
+parse path. There is deliberately NO limit on the number of records in
+an answer (musl's historic qdcount+ancount <= 64 rejection broke large
+replies and is patched out by distributions); only the packet bounds and
+the caller's result buffer (48 addresses) cap the work. TCP fallback
+answers are bounded at 64 KiB (the length-prefix maximum).
+
+Cache (`dns/src/cache.rs`): one fixed 64 KiB arena, 4-way
+set-associative, per-slot seqlock. Positive TTLs are clamped to
+[1, 300] s, negative entries to a fixed 10 s, so even a successfully
+spoofed or poisoned record cannot persist. `STEELC_DNS_CACHE=0`
+disables it.
+
+No dynamic code: no NSS `dlopen`, ever, in the default build
+(nsswitch.conf is read only for the files/dns ordering of its `hosts:`
+line; unknown modules are skipped — TODO phase N4: optional NSS module
+loading behind an off-by-default build flag, and an nscd protocol
+bridge, so NSS-based distros keep working without steelc loading
+foreign code by default).
+
+Steelc extensions (test/ops hooks, all read once per lookup from the
+environment by `cabi`, never by the core): `STEELC_RESOLV_CONF`
+(alternative resolv.conf path), `STEELC_DNS_PORT` (alternative server
+port), `STEELC_DNS_CACHE=0`, `STEELC_DNS_0X20=0`. Setuid hardening of
+these variables follows the same rules as the rest of the environment
+surface (secure-mode scrubbing, TODO phase 2 tracked with the other
+`getenv` consumers).
 
 ## Reporting a vulnerability
 

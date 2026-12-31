@@ -19,6 +19,7 @@ steelc-alloc = { path = "../alloc" }
 steelc-cstd = { path = "../cstd" }
 steelc-stdio = { path = "../stdio" }
 steelc-regex = { path = "../regex" }
+steelc-dns = { path = "../dns" }
 
 [[bin]]
 name = "printf_format"
@@ -83,5 +84,17 @@ doc = false
 [[bin]]
 name = "wcsto"
 path = "fuzz_targets/wcsto.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "resolv_conf"
+path = "fuzz_targets/resolv_conf.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "hosts_parse"
+path = "fuzz_targets/hosts_parse.rs"
 test = false
 doc = false
