@@ -49,13 +49,13 @@ mod wctype;
 #[cfg(feature = "freestanding")]
 mod compiler_mem {
     use core::ffi::c_void;
-    use steelc_simdstr::{kernels, lanes::swar::Swar};
+    use steelc_simdstr::dispatch;
 
     /// # Safety
     /// C contract of memcpy.
     #[no_mangle]
     unsafe extern "C" fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
-        unsafe { kernels::memcpy::memcpy::<Swar>(dst.cast(), src.cast(), n) };
+        unsafe { dispatch::memcpy(dst.cast(), src.cast(), n) };
         dst
     }
 
@@ -63,7 +63,7 @@ mod compiler_mem {
     /// C contract of memset.
     #[no_mangle]
     unsafe extern "C" fn memset(dst: *mut c_void, c: i32, n: usize) -> *mut c_void {
-        unsafe { kernels::memset::memset::<Swar>(dst.cast(), c as u8, n) };
+        unsafe { dispatch::memset(dst.cast(), c as u8, n) };
         dst
     }
 
@@ -78,34 +78,22 @@ mod compiler_mem {
 
     #[no_mangle]
     unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
-        unsafe { kernels::memcmp::memcmp::<Swar>(a.cast(), b.cast(), n) }
+        unsafe { dispatch::memcmp(a.cast(), b.cast(), n) }
     }
 
     /// # Safety
     /// bcmp: memcmp without ordering (LLVM emits it for pure equality).
     #[no_mangle]
     unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
-        unsafe { kernels::memcmp::memcmp::<Swar>(a.cast(), b.cast(), n) }
+        unsafe { dispatch::memcmp(a.cast(), b.cast(), n) }
     }
 
     /// # Safety
-    /// C contract of memmove (overlap-safe). Byte loop for the backward
-    /// case; TODO phase 2 simdstr: a real memmove kernel.
+    /// C contract of memmove (overlap-safe).
     #[no_mangle]
     unsafe extern "C" fn memmove(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
-        let (d, s) = (dst.cast::<u8>(), src.cast::<u8>());
         // SAFETY: C contract; regions may overlap.
-        unsafe {
-            if (d as usize) < (s as usize) || (d as usize) >= (s as usize) + n {
-                kernels::memcpy::memcpy::<Swar>(d, s, n);
-            } else {
-                let mut i = n;
-                while i > 0 {
-                    i -= 1;
-                    *d.add(i) = *s.add(i);
-                }
-            }
-        }
+        unsafe { dispatch::memmove(dst.cast(), src.cast(), n) };
         dst
     }
 }

@@ -1,12 +1,23 @@
 #![allow(clippy::manual_c_str_literals)]
-//! Property tests: kernels vs naive references, lengths 0..=160 at every
-//! alignment inside a padded buffer. The SAME tests run per tier/target
-//! (qemu-user runners in .cargo/config.toml) -- one behavior definition.
+//! Property tests: kernels vs naive references, lengths 0..=MAX at every
+//! alignment inside a padded buffer. Every lane-generic test runs per
+//! tier: SWAR everywhere, SSE2 + AVX2 on x86_64 hosts (AVX2 only when the
+//! CPU has it — the same qemu/multi-arch runs cover the others' tiers).
 use super::*;
-use crate::lanes::swar::Swar;
+use crate::Lanes;
 
-const PAD: usize = 32;
-const MAX: usize = 160;
+// The crate is no_std, but the test profile links std anyway (dynamic
+// buffers for the wide tests, feature detection for the AVX2 lane).
+extern crate std;
+use std::vec::Vec;
+
+/// Skip notice for a lane the test host cannot run.
+fn note_skip() {
+    std::eprintln!("skipped: lane not supported on this host");
+}
+
+const PAD: usize = 64; // > the widest lane (AVX2: 32), all alignments
+const MAX: usize = 320; // > 2 blocks of 4*WIDTH for the widest lane
 
 fn pattern(buf: &mut [u8], seed: u8) {
     for (i, b) in buf.iter_mut().enumerate() {
@@ -14,17 +25,16 @@ fn pattern(buf: &mut [u8], seed: u8) {
     }
 }
 
-#[test]
-fn memcpy_matches_reference() {
+fn memcpy_case<L: Lanes>() {
     let mut src = [0u8; PAD + MAX + PAD];
     let mut dst = [0u8; PAD + MAX + PAD];
     pattern(&mut src, 7);
-    for off in 0..8 {
+    for off in 0..=32 {
         for n in 0..=MAX {
             dst.fill(0xAA);
             // SAFETY: disjoint buffers, n within bounds.
             unsafe {
-                memcpy::memcpy::<Swar>(dst.as_mut_ptr().add(PAD + off), src.as_ptr().add(PAD), n)
+                memcpy::memcpy::<L>(dst.as_mut_ptr().add(PAD + off), src.as_ptr().add(PAD), n)
             };
             assert_eq!(
                 &dst[PAD + off..PAD + off + n],
@@ -43,14 +53,13 @@ fn memcpy_matches_reference() {
     }
 }
 
-#[test]
-fn memset_matches_reference() {
+fn memset_case<L: Lanes>() {
     let mut dst = [0u8; PAD + MAX + PAD];
-    for off in 0..8 {
+    for off in 0..=32 {
         for n in 0..=MAX {
             dst.fill(0xAA);
             // SAFETY: n within bounds.
-            unsafe { memset::memset::<Swar>(dst.as_mut_ptr().add(PAD + off), 0x5C, n) };
+            unsafe { memset::memset::<L>(dst.as_mut_ptr().add(PAD + off), 0x5C, n) };
             assert!(
                 dst[PAD + off..PAD + off + n].iter().all(|&b| b == 0x5C),
                 "n={n} off={off}"
@@ -67,15 +76,14 @@ fn memset_matches_reference() {
     }
 }
 
-#[test]
-fn memcmp_matches_reference() {
+fn memcmp_case<L: Lanes>() {
     let mut a = [0u8; PAD + MAX];
     let mut b = [0u8; PAD + MAX];
     pattern(&mut a, 3);
     b.copy_from_slice(&a);
     for n in 0..=MAX {
         // SAFETY: n within bounds.
-        let r = unsafe { memcmp::memcmp::<Swar>(a.as_ptr(), b.as_ptr(), n) };
+        let r = unsafe { memcmp::memcmp::<L>(a.as_ptr(), b.as_ptr(), n) };
         assert_eq!(r, 0, "equal n={n}");
     }
     // Flip one byte at every position, including a difference that sits right
@@ -86,53 +94,55 @@ fn memcmp_matches_reference() {
         let orig = b[pos];
         b[pos] = orig.wrapping_add(1);
         // SAFETY: in bounds.
-        let r = unsafe { memcmp::memcmp::<Swar>(a.as_ptr(), b.as_ptr(), MAX) };
+        let r = unsafe { memcmp::memcmp::<L>(a.as_ptr(), b.as_ptr(), MAX) };
         let expect = a[..MAX].cmp(&b[..MAX]);
         assert_eq!(r.signum(), expect as i32, "pos={pos}");
         b[pos] = orig;
     }
 }
 
-#[test]
-fn strlen_matches_reference() {
+fn strlen_case<L: Lanes>() {
     let mut buf = [1u8; PAD + MAX + PAD];
-    for off in 0..8 {
+    for off in 0..=32 {
         for n in 0..=MAX {
             buf.fill(1);
             buf[PAD + off + n] = 0;
             // SAFETY: NUL-terminated within the buffer.
-            let r = unsafe { strlen::strlen::<Swar>(buf.as_ptr().add(PAD + off)) };
+            let r = unsafe { strlen::strlen::<L>(buf.as_ptr().add(PAD + off)) };
             assert_eq!(r, n, "n={n} off={off}");
         }
     }
 }
 
-#[test]
-fn memchr_matches_reference() {
+fn memchr_case<L: Lanes>() {
     let mut buf = [0u8; PAD + MAX + PAD];
     pattern(&mut buf, 11);
-    for off in 0..8 {
+    for off in 0..=32 {
         for n in 0..=MAX {
             let hay = &buf[PAD + off..PAD + off + n];
             for c in [0u8, 0x5C, 0xFF, hay.first().copied().unwrap_or(1)] {
                 // SAFETY: n within bounds.
-                let r = unsafe { memchr::memchr::<Swar>(hay.as_ptr(), c, n) };
+                let r = unsafe { memchr::memchr::<L>(hay.as_ptr(), c, n) };
                 let expect = hay.iter().position(|&b| b == c);
                 assert_eq!(r, expect, "n={n} off={off} c={c}");
             }
         }
     }
-    // Needle present just PAST n must not be reported.
-    buf.fill(1);
-    buf[PAD + 10] = 9;
-    // SAFETY: in bounds.
-    let r = unsafe { memchr::memchr::<Swar>(buf.as_ptr().add(PAD), 9, 10) };
-    assert_eq!(r, None);
+    // Needle present just PAST n must not be reported (also at block scale).
+    for n in [10usize, 150] {
+        buf.fill(1);
+        buf[PAD + n] = 9;
+        // SAFETY: in bounds.
+        let r = unsafe { memchr::memchr::<L>(buf.as_ptr().add(PAD), 9, n) };
+        assert_eq!(r, None, "n={n}");
+    }
 }
 
-#[test]
-fn strcmp_strcpy() {
+fn strcmp_strcpy_case<L: Lanes>() {
     use super::strcmp::{strcmp, strcpy};
+    let long_a = [b'x'; 200];
+    let mut long_b = [b'x'; 200];
+    long_b[180] = b'y';
     // (a, b) pairs as NUL-terminated byte arrays in oversized buffers.
     let cases: &[(&[u8], &[u8])] = &[
         (b"", b""),
@@ -147,30 +157,43 @@ fn strcmp_strcpy() {
             b"same long string same long string!",
         ),
         (b"\x7f", b"\x01"),
+        (&long_a, &long_b),
     ];
     for (a, b) in cases {
-        let mut ba = [0u8; 64];
-        let mut bb = [0u8; 64];
+        let mut ba = [0u8; 256];
+        let mut bb = [0u8; 256];
         ba[..a.len()].copy_from_slice(a);
         bb[..b.len()].copy_from_slice(b);
         // SAFETY: NUL-terminated (trailing zeros).
-        let r = unsafe { strcmp::<crate::lanes::swar::Swar>(ba.as_ptr(), bb.as_ptr()) };
+        let r = unsafe { strcmp::<L>(ba.as_ptr(), bb.as_ptr()) };
         assert_eq!(r.signum(), a.cmp(b) as i32, "{a:?} vs {b:?}");
         // misaligned variant: one side shifted by a byte
-        let mut off = [0u8; 66];
+        let mut off = [0u8; 258];
         off[1..=a.len()].copy_from_slice(a);
         // SAFETY: NUL-terminated (trailing zeros).
-        let r2 = unsafe { strcmp::<crate::lanes::swar::Swar>(off[1..].as_ptr(), bb.as_ptr()) };
+        let r2 = unsafe { strcmp::<L>(off[1..].as_ptr(), bb.as_ptr()) };
         assert_eq!(r2.signum(), a.cmp(b) as i32, "misaligned {a:?} vs {b:?}");
+        // strncmp agrees with strcmp at every bound and stops at n.
+        for n in [0usize, 1, 7, 31, 32, 33, 199, 256] {
+            // SAFETY: both buffers are 256 bytes, n <= 256.
+            let rn = unsafe { super::strcmp::strncmp::<L>(ba.as_ptr(), bb.as_ptr(), n) };
+            let la = a.len().min(n);
+            let lb = b.len().min(n);
+            // reference: compare the NUL-extended prefixes of length n
+            let mut ra = [0u8; 256];
+            let mut rb = [0u8; 256];
+            ra[..la].copy_from_slice(&a[..la]);
+            rb[..lb].copy_from_slice(&b[..lb]);
+            let expect = ra[..n].cmp(&rb[..n]);
+            assert_eq!(rn.signum(), expect as i32, "strncmp {a:?} {b:?} n={n}");
+        }
     }
     let src = b"copy me exactly, please\0";
     let mut dst = [0xaau8; 64];
     // SAFETY: dst is large enough; no overlap.
-    unsafe { strcpy::<crate::lanes::swar::Swar>(dst.as_mut_ptr(), src.as_ptr()) };
+    unsafe { strcpy::<L>(dst.as_mut_ptr(), src.as_ptr()) };
     assert_eq!(&dst[..24], src);
 }
-
-type Sw = crate::lanes::swar::Swar;
 
 /// Tiny deterministic RNG (xorshift) for differential tests.
 struct Rng(u64);
@@ -183,13 +206,12 @@ impl Rng {
     }
 }
 
-#[test]
-fn strchr_family_differential() {
+fn strchr_family_case<L: Lanes>() {
     use super::strchr::{memrchr, strchrnul, strrchr};
     let mut rng = Rng(0x5eed);
-    let mut buf = [0u8; 97];
+    let mut buf = [0u8; 300];
     for round in 0..2000 {
-        let len = (rng.next() % 90) as usize;
+        let len = (rng.next() % 290) as usize;
         for b in buf.iter_mut().take(len) {
             // Small alphabet so matches and NULs are common.
             *b = (rng.next() % 5) as u8 + if rng.next() % 7 == 0 { 0 } else { b'a' };
@@ -202,18 +224,17 @@ fn strchr_family_differential() {
         // SAFETY: buf is NUL-terminated at or before index len.
         unsafe {
             let want = prefix.iter().position(|&b| b == c).unwrap_or(nul);
-            assert_eq!(strchrnul::<Sw>(buf.as_ptr(), c), want, "round {round}");
+            assert_eq!(strchrnul::<L>(buf.as_ptr(), c), want, "round {round}");
             let wantr = prefix.iter().rposition(|&b| b == c);
-            assert_eq!(strrchr::<Sw>(buf.as_ptr(), c), wantr, "round {round}");
-            assert_eq!(strrchr::<Sw>(buf.as_ptr(), 0), Some(nul));
+            assert_eq!(strrchr::<L>(buf.as_ptr(), c), wantr, "round {round}");
+            assert_eq!(strrchr::<L>(buf.as_ptr(), 0), Some(nul));
             let wantm = s.iter().rposition(|&b| b == c);
-            assert_eq!(memrchr::<Sw>(buf.as_ptr(), c, len), wantm, "round {round}");
+            assert_eq!(memrchr::<L>(buf.as_ptr(), c, len), wantm, "round {round}");
         }
     }
 }
 
-#[test]
-fn strspn_family() {
+fn strspn_family_case<L: Lanes>() {
     use super::strspn::{strcspn, strspn};
     let cases: &[(&[u8], &[u8])] = &[
         (b"aabbccdd\0", b"ab\0"),
@@ -232,36 +253,65 @@ fn strspn_family() {
         unsafe {
             assert_eq!(strspn(s.as_ptr(), set.as_ptr()), want_spn, "{s:?} {set:?}");
             assert_eq!(
-                strcspn::<Sw>(s.as_ptr(), set.as_ptr()),
+                strcspn::<L>(s.as_ptr(), set.as_ptr()),
                 want_cspn,
                 "{s:?} {set:?}"
             );
         }
     }
+    // Long inputs cross the word-scan main loop at every alignment.
+    let mut rng = Rng(0xdead);
+    let mut buf = [0u8; 400];
+    for round in 0..500 {
+        let off = (rng.next() % 16) as usize;
+        let len = (rng.next() % 350) as usize;
+        for b in buf.iter_mut().skip(off).take(len) {
+            *b = b'a' + (rng.next() % 6) as u8;
+        }
+        buf[off + len] = 0;
+        let s = &buf[off..off + len];
+        let sets: &[&[u8]] = &[b"ab\0", b"abcde\0", b"xyz\0", b"f\0"];
+        for set in sets {
+            let set_s = &set[..set.len() - 1];
+            let want_spn = s.iter().take_while(|b| set_s.contains(b)).count();
+            let want_cspn = s.iter().take_while(|b| !set_s.contains(b)).count();
+            // SAFETY: NUL-terminated within buf.
+            unsafe {
+                assert_eq!(
+                    strspn(buf.as_ptr().add(off), set.as_ptr()),
+                    want_spn,
+                    "round {round}"
+                );
+                assert_eq!(
+                    strcspn::<L>(buf.as_ptr().add(off), set.as_ptr()),
+                    want_cspn,
+                    "round {round}"
+                );
+            }
+        }
+    }
 }
 
-#[test]
-fn memmove_overlaps() {
+fn memmove_case<L: Lanes>() {
     use super::memmove::memmove;
     let mut rng = Rng(0xfeed);
     for _ in 0..4000 {
-        let mut a = [0u8; 160];
+        let mut a = [0u8; 400];
         for b in a.iter_mut() {
             *b = rng.next() as u8;
         }
         let mut want = a;
-        let n = (rng.next() % 64) as usize;
-        let s = (rng.next() % 64) as usize;
-        let d = (rng.next() % 64) as usize;
+        let n = (rng.next() % 160) as usize;
+        let s = (rng.next() % 160) as usize;
+        let d = (rng.next() % 160) as usize;
         want.copy_within(s..s + n, d);
         // SAFETY: ranges within the buffer.
-        unsafe { memmove::<Sw>(a.as_mut_ptr().add(d), a.as_ptr().add(s), n) };
+        unsafe { memmove::<L>(a.as_mut_ptr().add(d), a.as_ptr().add(s), n) };
         assert_eq!(a, want, "n={n} s={s} d={d}");
     }
 }
 
-#[test]
-fn twoway_differential() {
+fn twoway_case<L: Lanes>() {
     use super::twoway::{memmem, strstr};
     let mut rng = Rng(0xabcdef);
     let mut hay = [0u8; 257];
@@ -287,12 +337,12 @@ fn twoway_differential() {
         // SAFETY: both NUL-terminated / in bounds.
         unsafe {
             assert_eq!(
-                memmem::<Sw>(hay.as_ptr(), hn, nee.as_ptr(), nn),
+                memmem::<L>(hay.as_ptr(), hn, nee.as_ptr(), nn),
                 want,
                 "round {round}"
             );
             assert_eq!(
-                strstr::<Sw>(hay.as_ptr(), nee.as_ptr()),
+                strstr::<L>(hay.as_ptr(), nee.as_ptr()),
                 want,
                 "round {round}"
             );
@@ -306,47 +356,152 @@ fn twoway_differential() {
     n[64] = 0;
     // SAFETY: NUL-terminated.
     unsafe {
-        assert_eq!(strstr::<Sw>(h.as_ptr(), n.as_ptr()), None);
+        assert_eq!(strstr::<L>(h.as_ptr(), n.as_ptr()), None);
         h[4000] = b'b';
-        assert_eq!(strstr::<Sw>(h.as_ptr(), n.as_ptr()), Some(4000 - 63));
+        assert_eq!(strstr::<L>(h.as_ptr(), n.as_ptr()), Some(4000 - 63));
     }
 }
 
-#[test]
-fn strncmp_casecmp_copy() {
-    use super::strcmp::{strcasecmp, strncasecmp, strncmp};
+fn copy_family_case<L: Lanes>() {
     use super::strcpy::{stpcpy, stpncpy, strncat};
     // SAFETY: all buffers NUL-terminated / sized per contract.
     unsafe {
-        assert_eq!(strncmp(b"abc\0".as_ptr(), b"abd\0".as_ptr(), 2), 0);
-        assert!(strncmp(b"abc\0".as_ptr(), b"abd\0".as_ptr(), 3) < 0);
-        assert_eq!(strncmp(b"abc\0".as_ptr(), b"abc\0".as_ptr(), 99), 0);
-        assert_eq!(strcasecmp(b"HeLLo\0".as_ptr(), b"hello\0".as_ptr()), 0);
-        assert!(strcasecmp(b"Hella\0".as_ptr(), b"hello\0".as_ptr()) < 0);
-        assert_eq!(
-            strncasecmp(b"HeLLo!\0".as_ptr(), b"hellx!\0".as_ptr(), 4),
-            0
-        );
-
         let mut d = [0xaau8; 32];
-        let end = stpcpy::<Sw>(d.as_mut_ptr(), b"hi there\0".as_ptr());
+        let end = stpcpy::<L>(d.as_mut_ptr(), b"hi there\0".as_ptr());
         assert_eq!(end, 8);
         assert_eq!(&d[..9], b"hi there\0");
 
         let mut d2 = [0xaau8; 8];
-        let e2 = stpncpy::<Sw>(d2.as_mut_ptr(), b"ab\0".as_ptr(), 8);
+        let e2 = stpncpy::<L>(d2.as_mut_ptr(), b"ab\0".as_ptr(), 8);
         assert_eq!(e2, 2);
         assert_eq!(&d2, b"ab\0\0\0\0\0\0");
         let mut d3 = [0xaau8; 8];
-        let e3 = stpncpy::<Sw>(d3.as_mut_ptr(), b"abcdefgh!\0".as_ptr(), 4);
+        let e3 = stpncpy::<L>(d3.as_mut_ptr(), b"abcdefgh!\0".as_ptr(), 4);
         assert_eq!(e3, 4);
         assert_eq!(&d3[..4], b"abcd");
         assert_eq!(d3[4], 0xaa, "stpncpy writes exactly n bytes");
 
         let mut d4 = [0u8; 16];
         d4[..3].copy_from_slice(b"ab\0");
-        strncat::<Sw>(d4.as_mut_ptr(), b"cdef\0".as_ptr(), 3);
+        strncat::<L>(d4.as_mut_ptr(), b"cdef\0".as_ptr(), 3);
         assert_eq!(&d4[..6], b"abcde\0");
+    }
+}
+
+/// Can the AVX2 lane run on this test host? (The dispatch table does the
+/// same probe in production; here std's detection is fine.)
+#[cfg(target_arch = "x86_64")]
+fn has_avx2() -> bool {
+    std::arch::is_x86_feature_detected!("avx2")
+}
+
+/// Instantiate every lane-generic test for one lane. `$enabled` is a
+/// runtime gate (feature detection for AVX2 on test hosts without it).
+macro_rules! lane_tests {
+    ($mod_name:ident, $lane:ty, $enabled:expr) => {
+        mod $mod_name {
+            type L = $lane;
+
+            fn enabled() -> bool {
+                let on: bool = $enabled;
+                if !on {
+                    super::note_skip();
+                }
+                on
+            }
+
+            #[test]
+            fn memcpy_matches_reference() {
+                if enabled() {
+                    super::memcpy_case::<L>();
+                }
+            }
+            #[test]
+            fn memset_matches_reference() {
+                if enabled() {
+                    super::memset_case::<L>();
+                }
+            }
+            #[test]
+            fn memcmp_matches_reference() {
+                if enabled() {
+                    super::memcmp_case::<L>();
+                }
+            }
+            #[test]
+            fn strlen_matches_reference() {
+                if enabled() {
+                    super::strlen_case::<L>();
+                }
+            }
+            #[test]
+            fn memchr_matches_reference() {
+                if enabled() {
+                    super::memchr_case::<L>();
+                }
+            }
+            #[test]
+            fn strcmp_strcpy() {
+                if enabled() {
+                    super::strcmp_strcpy_case::<L>();
+                }
+            }
+            #[test]
+            fn strchr_family_differential() {
+                if enabled() {
+                    super::strchr_family_case::<L>();
+                }
+            }
+            #[test]
+            fn strspn_family() {
+                if enabled() {
+                    super::strspn_family_case::<L>();
+                }
+            }
+            #[test]
+            fn memmove_overlaps() {
+                if enabled() {
+                    super::memmove_case::<L>();
+                }
+            }
+            #[test]
+            fn twoway_differential() {
+                if enabled() {
+                    super::twoway_case::<L>();
+                }
+            }
+            #[test]
+            fn copy_family() {
+                if enabled() {
+                    super::copy_family_case::<L>();
+                }
+            }
+        }
+    };
+}
+
+lane_tests!(lane_swar, crate::lanes::swar::Swar, true);
+#[cfg(target_arch = "x86_64")]
+lane_tests!(lane_sse2, crate::lanes::sse2::Sse2, true);
+#[cfg(target_arch = "x86_64")]
+lane_tests!(lane_avx2, crate::lanes::avx2::Avx2, super::has_avx2());
+
+type Sw = crate::lanes::swar::Swar;
+
+#[test]
+fn strncmp_casecmp() {
+    use super::strcmp::{strcasecmp, strncasecmp, strncmp};
+    // SAFETY: all buffers NUL-terminated / sized per contract.
+    unsafe {
+        assert_eq!(strncmp::<Sw>(b"abc\0".as_ptr(), b"abd\0".as_ptr(), 2), 0);
+        assert!(strncmp::<Sw>(b"abc\0".as_ptr(), b"abd\0".as_ptr(), 3) < 0);
+        assert_eq!(strncmp::<Sw>(b"abc\0".as_ptr(), b"abc\0".as_ptr(), 99), 0);
+        assert_eq!(strcasecmp(b"HeLLo\0".as_ptr(), b"hello\0".as_ptr()), 0);
+        assert!(strcasecmp(b"Hella\0".as_ptr(), b"hello\0".as_ptr()) < 0);
+        assert_eq!(
+            strncasecmp(b"HeLLo!\0".as_ptr(), b"hellx!\0".as_ptr(), 4),
+            0
+        );
     }
 }
 
@@ -376,11 +531,6 @@ fn explicit_bzero_works() {
     unsafe { super::memset::explicit_bzero(b.as_mut_ptr(), 64) };
     assert_eq!(b, [0u8; 64]);
 }
-
-// The wide-string tests below build dynamic strings; the crate is
-// no_std, but the test profile links std anyway.
-extern crate std;
-use std::vec::Vec;
 
 /// Build a 0-terminated wide string from chars.
 fn w(s: &str) -> Vec<u32> {

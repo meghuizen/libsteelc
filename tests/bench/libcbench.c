@@ -17,6 +17,19 @@
 #include <string.h>
 #include <stdint.h>
 #include <time.h>
+#include <ctype.h>
+#include <wchar.h>
+#include <arpa/inet.h>
+#include <fnmatch.h>
+#include <regex.h>
+#include <math.h>
+#include <pthread.h>
+
+static int cmp_int(const void *a, const void *b) {
+    int x = *(const int *)a;
+    int y = *(const int *)b;
+    return (x > y) - (x < y);
+}
 
 static uint64_t now_ns(void) {
     struct timespec ts;
@@ -142,6 +155,211 @@ int main(int argc, char **argv) {
         long v = strtol("123456789", 0, 10);
         SINK(v);
     });
+
+    /* ---- string breadth ---- */
+    BENCH("memcmp", 4096, 2000000ull,
+          { memcpy(dst_buf, src_buf, 4096); },
+          { int c = memcmp(dst_buf, src_buf, 4096); SINK(c); });
+    BENCH("memchr", 4096, 2000000ull, ,
+          { void *p = memchr(src_buf, 0xff, 4096); SINK(p); });
+    BENCH("strncmp", 64, 20000000ull,
+          { memset(sa, 'q', 64); memset(sb, 'q', 64); sa[64] = sb[64] = 0; },
+          { int c = strncmp(sa, sb, 64); SINK(c); });
+    BENCH("strcpy", 4096, 2000000ull,
+          { memset(str_buf, 'a', 4095); str_buf[4095] = 0; },
+          { char *p = strcpy((char *)dst_buf, str_buf); SINK(p); });
+    BENCH("strncpy", 64, 10000000ull,
+          { memset(str_buf, 'a', 63); str_buf[63] = 0; },
+          { char *p = strncpy((char *)dst_buf, str_buf, 64); SINK(p); });
+    BENCH("strcat", 64, 2000000ull,
+          { memset(str_buf, 'a', 63); str_buf[63] = 0; },
+          { dst_buf[0] = 0; char *p = strcat((char *)dst_buf, str_buf); SINK(p); });
+    BENCH("strrchr", 4096, 2000000ull,
+          { memset(str_buf, 'a', 4096); str_buf[1] = 'z'; str_buf[4096] = 0; },
+          { char *p = strrchr(str_buf, 'z'); SINK(p); });
+    BENCH("strspn", 256, 5000000ull,
+          { memset(str_buf, 'a', 255); str_buf[255] = 0; },
+          { size_t n = strspn(str_buf, "abcdefgh"); SINK(n); });
+    BENCH("strcspn", 4096, 2000000ull,
+          { memset(str_buf, 'a', 4096); str_buf[4095] = '!'; str_buf[4096] = 0; },
+          { size_t n = strcspn(str_buf, "!?"); SINK(n); });
+    BENCH("strpbrk", 4096, 2000000ull, ,
+          { char *p = strpbrk(str_buf, "!?"); SINK(p); });
+    BENCH("strdup_free", 64, 5000000ull,
+          { memset(str_buf, 'a', 63); str_buf[63] = 0; },
+          { char *p = strdup(str_buf); SINK(p); free(p); });
+
+    /* ---- ctype / case loop over 4 KiB ---- */
+    BENCH("tolower_loop", 4096, 200000ull,
+          { for (int i = 0; i < 4096; i++) str_buf[i] = 'A' + (i % 26); },
+          {
+              int acc = 0;
+              for (int i = 0; i < 4096; i++) acc += tolower((unsigned char)str_buf[i]);
+              SINK(acc);
+          });
+
+    /* ---- wchar ---- */
+    {
+        static wchar_t wsrc[4100], wdst[4100];
+        for (int i = 0; i < 4096; i++) wsrc[i] = L'a';
+        wsrc[4096] = 0;
+        BENCH("wcslen", 4096, 2000000ull, , { size_t n = wcslen(wsrc); SINK(n); });
+        BENCH("wmemcpy", 4096, 1000000ull, , { wchar_t *p = wmemcpy(wdst, wsrc, 4096); SINK(p); });
+        wsrc[4090] = L'z';
+        BENCH("wcschr", 4096, 1000000ull, , { wchar_t *p = wcschr(wsrc, L'z'); SINK(p); });
+    }
+
+    /* ---- multibyte ---- */
+    BENCH("mbstowcs", 64, 2000000ull,
+          { strcpy(str_buf, "caf\xc3\xa9 d\xc3\xa9j\xc3\xa0 vu, na\xc3\xafve r\xc3\xa9sum\xc3\xa9"); },
+          {
+              wchar_t wtmp[64];
+              size_t n = mbstowcs(wtmp, str_buf, 64);
+              SINK(n);
+          });
+
+    /* ---- stdlib ---- */
+    BENCH("strtod", 0, 2000000ull, , {
+        double v = strtod("3.14159265358979e-2", 0);
+        SINK(v);
+    });
+    BENCH("atoi", 0, 10000000ull, , { int v = atoi("1234567"); SINK(v); });
+    {
+        static int qarr[1024];
+        BENCH("qsort_1k", 1024, 20000ull, ,
+              {
+                  for (int i = 0; i < 1024; i++) qarr[i] = (i * 2654435761u) & 0xffff;
+                  qsort(qarr, 1024, sizeof(int), cmp_int);
+                  SINK(qarr);
+              });
+        BENCH("bsearch", 1024, 5000000ull,
+              { for (int i = 0; i < 1024; i++) qarr[i] = i * 3; },
+              {
+                  int key = 1500;
+                  void *p = bsearch(&key, qarr, 1024, sizeof(int), cmp_int);
+                  SINK(p);
+              });
+    }
+
+    /* ---- snprintf breadth ---- */
+    BENCH("snprintf_s", 0, 2000000ull, , {
+        int n = snprintf(out, sizeof(out), "%s/%s", "path", "file");
+        SINK(n);
+    });
+    BENCH("snprintf_f", 0, 1000000ull, , {
+        int n = snprintf(out, sizeof(out), "%.6f", 3.14159265358979);
+        SINK(n);
+    });
+    BENCH("snprintf_x", 0, 2000000ull, , {
+        int n = snprintf(out, sizeof(out), "%08x", 0xdeadbeefu);
+        SINK(n);
+    });
+    BENCH("sscanf_d", 0, 1000000ull, , {
+        int a = 0;
+        int b = 0;
+        int n = sscanf("123 456", "%d %d", &a, &b);
+        SINK(n + a + b);
+    });
+
+    /* ---- time ---- */
+    {
+        time_t t = 1767139200; /* 2025-12-31 */
+        struct tm tmv;
+        BENCH("gmtime_r", 0, 2000000ull, , { gmtime_r(&t, &tmv); SINK(&tmv); });
+        gmtime_r(&t, &tmv);
+        BENCH("mktime", 0, 1000000ull, , { time_t r = mktime(&tmv); SINK(r); });
+        BENCH("strftime", 0, 500000ull, , {
+            size_t n = strftime((char *)dst_buf, 64, "%Y-%m-%dT%H:%M:%S", &tmv);
+            SINK(n);
+        });
+    }
+
+    /* ---- inet ---- */
+    {
+        unsigned char a4[4], a6[16];
+        char txt[64];
+        BENCH("inet_pton4", 0, 5000000ull, , {
+            int r = inet_pton(2, "192.168.100.200", a4);
+            SINK(r);
+        });
+        BENCH("inet_pton6", 0, 2000000ull, , {
+            int r = inet_pton(10, "2001:db8::dead:beef", a6);
+            SINK(r);
+        });
+        inet_pton(10, "2001:db8::dead:beef", a6);
+        BENCH("inet_ntop6", 0, 2000000ull, , {
+            const char *p = inet_ntop(10, a6, txt, sizeof(txt));
+            SINK(p);
+        });
+    }
+
+    /* ---- fnmatch + regex ---- */
+    BENCH("fnmatch", 0, 2000000ull, , {
+        int r = fnmatch("*.tar.gz", "backup-2026-12-31.tar.gz", 0);
+        SINK(r);
+    });
+    {
+        regex_t re;
+        regcomp(&re, "^[a-z]+-[0-9]+$", REG_EXTENDED | REG_NOSUB);
+        BENCH("regexec", 0, 500000ull, , {
+            int r = regexec(&re, "release-20261231", 0, 0, 0);
+            SINK(r);
+        });
+        regfree(&re);
+        BENCH("regcomp_free", 0, 100000ull, , {
+            regex_t r2;
+            regcomp(&r2, "^[a-z]+-[0-9]+$", REG_EXTENDED | REG_NOSUB);
+            regfree(&r2);
+            SINK(&r2);
+        });
+    }
+
+    /* ---- math (linked from libc.a or -lm) ---- */
+    {
+        volatile double x = 0.7391;
+        BENCH("sin", 0, 5000000ull, , { double v = sin(x); SINK(v); });
+        BENCH("exp", 0, 5000000ull, , { double v = exp(x); SINK(v); });
+        BENCH("log", 0, 5000000ull, , { double v = log(x + 1.0); SINK(v); });
+        BENCH("pow", 0, 2000000ull, , { double v = pow(x + 1.0, 3.7); SINK(v); });
+        BENCH("sqrt", 0, 10000000ull, , { double v = sqrt(x); SINK(v); });
+    }
+
+    /* ---- pthread: uncontended mutex lock/unlock ---- */
+    {
+        static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+        BENCH("mutex_lockunlock", 0, 10000000ull, , {
+            pthread_mutex_lock(&mu);
+            pthread_mutex_unlock(&mu);
+        });
+    }
+
+    /* ---- getenv ---- */
+    BENCH("getenv", 0, 5000000ull, , { char *p = getenv("PATH"); SINK(p); });
+
+    /* ---- whole-process footer: CPU time and peak RSS ----
+     * CPU via CLOCK_PROCESS_CPUTIME_ID (portable across all libcs here);
+     * RSS via /proc/self/status VmHWM (peak), read with plain open/read
+     * so no libc-specific API is needed. Reported as pseudo-benchmarks:
+     * cpu_total in ms, peak_rss in KiB. */
+    {
+        struct timespec c;
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c);
+        uint64_t cpu_ms = (uint64_t)c.tv_sec * 1000u + (uint64_t)c.tv_nsec / 1000000u;
+        printf("%s,cpu_total_ms,0,%llu.00\n", impl, (unsigned long long)cpu_ms);
+
+        FILE *f = fopen("/proc/self/status", "r");
+        if (f) {
+            char line[128];
+            while (fgets(line, sizeof(line), f)) {
+                unsigned long kb;
+                if (sscanf(line, "VmHWM: %lu", &kb) == 1) {
+                    printf("%s,peak_rss_kb,0,%lu.00\n", impl, kb);
+                    break;
+                }
+            }
+            fclose(f);
+        }
+    }
 
     return 0;
 }

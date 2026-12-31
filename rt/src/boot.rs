@@ -253,13 +253,15 @@ unsafe extern "C" fn __steelc_start_main(
     // SAFETY: single-threaded bring-up; no protected frame has run yet.
     unsafe { __stack_chk_guard = (*tcb).canary };
 
-    // Step 6: hwcaps for dispatch, then lock the image down: RELRO
-    // becomes read-only and sealed now that relocation and bring-up
-    // writes are done. AT_SECURE checkpoint: a secure (setuid-ish)
-    // process must ignore environment-derived tuning — libsteelc has
-    // none by design (SECURITY.md), so there is nothing to disable; any
-    // future env knob must consult rt::secure() here.
-    let _ = hwcaps::get();
+    // Step 6: hwcaps for dispatch — fill simdstr's function-pointer table
+    // (CPUID AVX2 + OS ymm state via xgetbv) — then lock the image down:
+    // RELRO (which holds that table) becomes read-only and sealed now
+    // that relocation and bring-up writes are done. AT_SECURE checkpoint:
+    // a secure (setuid-ish) process must ignore environment-derived
+    // tuning — hwcaps dispatch is hardware-derived, not environment-
+    // derived, so it stays; any future env knob must consult
+    // rt::secure() here.
+    steelc_simdstr::dispatch::init(hwcaps::get().avx2);
     seal_relro();
 
     // Step 7: publish envp (environ setup runs from the init array),

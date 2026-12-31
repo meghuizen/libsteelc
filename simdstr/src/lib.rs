@@ -8,6 +8,7 @@
 // (observed: memset's byte tail became a jmp to memset).
 #![no_builtins]
 
+pub mod dispatch;
 pub mod kernels;
 pub mod lanes;
 
@@ -48,5 +49,18 @@ pub trait Lanes: Copy {
     /// Index of the first matching lane for a mask from `eq_mask`.
     fn first_match(mask: u64) -> usize {
         (mask.trailing_zeros() / 8) as usize
+    }
+
+    /// True iff any lane of any of the four vectors equals the
+    /// corresponding `needle` lane. Semantically exactly four `eq_mask`s
+    /// OR-ed for "is there a match"; SIMD tiers override it to combine
+    /// the compares in-register and pay for a single mask extraction per
+    /// 4*WIDTH block (the big-stride scan loop of strlen/memchr/strchr).
+    #[inline(always)]
+    fn eq_any4(vs: [Self; 4], needle: Self) -> bool {
+        vs[0].eq_mask(needle) != 0
+            || vs[1].eq_mask(needle) != 0
+            || vs[2].eq_mask(needle) != 0
+            || vs[3].eq_mask(needle) != 0
     }
 }

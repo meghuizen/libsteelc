@@ -9,12 +9,36 @@ Status: design accepted; implementation lands in tiers (A/B/C below).
 
 ## Layering (unchanged, now explicit for strings)
 
+Tiering principle: SIMD is additive. The portable tier (SWAR over
+`usize` words, plus the lane-generic kernels instantiated with the
+`Swar` lane) must stand on its own on every architecture — aarch64 and
+riscv64 run it today — and the SSE2/AVX2 lanes only accelerate the
+kernels where word width is the ceiling. The same holds inside a
+routine: strcspn's 256-bit-bitmap word scan and the wide (wchar_t)
+kernels' two-lanes-per-u64 Mycroft scan are portable code, with vector
+fastpaths only layered on top (small reject sets). Per-lane numbers:
+`cargo run -p steelc-simdstr --release --example lanebench`.
+
 1. **steelc-simdstr** — every scan/compare/copy primitive, one generic
    source per routine over `Lanes`, `#![no_std]` + `#![no_builtins]`.
-   SWAR tier today; AVX2/NEON instantiations behind a runtime dispatch
-   table (RELRO'd function pointers resolved once from the hwcaps probe
-   already in rt) are phase 2 — the kernels don't change, only the
-   `Lanes` impl.
+   Tiers: SWAR (every arch), SSE2 (x86_64 compile-time baseline) and
+   AVX2, selected through the runtime dispatch table in
+   `simdstr/src/dispatch.rs`. The table is a struct of atomic function
+   pointers, statically initialized to the SSE2 tier (always correct on
+   x86_64, even if no init runs). rt boot step 6 probes hwcaps (CPUID
+   AVX2 + OS ymm state via xgetbv) and upgrades it to AVX2 BEFORE
+   `seal_relro()`; with the `relro-dispatch` feature (enabled by
+   rt/boot, i.e. every freestanding build) the table lives in
+   `.data.rel.ro`, so after the seal there are no writable function
+   pointers (SECURITY.md). Hosted builds upgrade from a pre-main
+   `.init_array` constructor instead (glibc protects the executable's
+   RELRO before constructors run, so the table stays in `.data` there).
+   AVX2 compilation model: `#[target_feature(enable = "avx2")]` sits on
+   the per-routine dispatch entries; kernels and `Lanes` methods are
+   `#[inline(always)]`, so the intrinsics collapse into the enabled
+   entry (the memchr-crate pattern — `target_feature` is not allowed on
+   trait impl methods). NEON (aarch64) / RVV (riscv64) join the same
+   table in a later phase; those arches instantiate SWAR directly today.
 2. **cabi** — `extern "C"` delegation only. Logic in a cabi file is a
    review rejection.
 3. **Compiler contract** — memcpy/memset/memcmp/strlen/bcmp stay in

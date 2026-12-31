@@ -1,8 +1,10 @@
 use core::ffi::c_void;
-use steelc_simdstr::{kernels, lanes::swar::Swar};
+use steelc_simdstr::{dispatch, kernels, lanes::swar::Swar};
 
 // Pattern for every export: #[no_mangle] extern "C", delegate, done.
-// Phase 2: dispatch table (hwcaps) instead of the fixed Swar instantiation.
+// Hot routines go through steelc_simdstr::dispatch (the hwcaps function-
+// pointer table: SSE2 baseline, AVX2 after rt's boot probe, RELRO-sealed
+// in take-charge); the cold remainder pins the SWAR instantiation.
 // TODO phase 1: drop the steelc_ prefix once we build take-charge; prefixed for
 // now so the scaffolding compiles and tests next to a host libc.
 
@@ -14,7 +16,7 @@ pub unsafe extern "C" fn steelc_memcpy(
     src: *const c_void,
     n: usize,
 ) -> *mut c_void {
-    unsafe { kernels::memcpy::memcpy::<Swar>(dst.cast(), src.cast(), n) };
+    unsafe { dispatch::memcpy(dst.cast(), src.cast(), n) };
     dst
 }
 
@@ -22,7 +24,7 @@ pub unsafe extern "C" fn steelc_memcpy(
 /// C contract of memset: `n` writable bytes at `dst`.
 #[no_mangle]
 pub unsafe extern "C" fn steelc_memset(dst: *mut c_void, c: i32, n: usize) -> *mut c_void {
-    unsafe { kernels::memset::memset::<Swar>(dst.cast(), c as u8, n) };
+    unsafe { dispatch::memset(dst.cast(), c as u8, n) };
     dst
 }
 
@@ -30,21 +32,21 @@ pub unsafe extern "C" fn steelc_memset(dst: *mut c_void, c: i32, n: usize) -> *m
 /// C contract of memcmp: `n` readable bytes at both pointers.
 #[no_mangle]
 pub unsafe extern "C" fn steelc_memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
-    unsafe { kernels::memcmp::memcmp::<Swar>(a.cast(), b.cast(), n) }
+    unsafe { dispatch::memcmp(a.cast(), b.cast(), n) }
 }
 
 /// # Safety
 /// C contract of strlen: `s` is NUL-terminated.
 #[no_mangle]
 pub unsafe extern "C" fn steelc_strlen(s: *const u8) -> usize {
-    unsafe { kernels::strlen::strlen::<Swar>(s) }
+    unsafe { dispatch::strlen(s) }
 }
 
 /// # Safety
 /// C contract of memchr: `n` readable bytes at `s`.
 #[no_mangle]
 pub unsafe extern "C" fn steelc_memchr(s: *const c_void, c: i32, n: usize) -> *mut c_void {
-    match unsafe { kernels::memchr::memchr::<Swar>(s.cast(), c as u8, n) } {
+    match unsafe { dispatch::memchr(s.cast(), c as u8, n) } {
         Some(i) => unsafe { s.cast::<u8>().add(i).cast_mut().cast() },
         None => core::ptr::null_mut(),
     }
@@ -55,7 +57,7 @@ pub unsafe extern "C" fn steelc_memchr(s: *const c_void, c: i32, n: usize) -> *m
 #[no_mangle]
 pub unsafe extern "C" fn steelc_strcmp(a: *const u8, b: *const u8) -> i32 {
     // SAFETY: caller contract.
-    unsafe { kernels::strcmp::strcmp::<Swar>(a, b) }
+    unsafe { dispatch::strcmp(a, b) }
 }
 
 /// # Safety
@@ -63,7 +65,8 @@ pub unsafe extern "C" fn steelc_strcmp(a: *const u8, b: *const u8) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn steelc_strcpy(dst: *mut u8, src: *const u8) -> *mut u8 {
     // SAFETY: caller contract.
-    unsafe { kernels::strcmp::strcpy::<Swar>(dst, src) }
+    unsafe { dispatch::stpcpy(dst, src) };
+    dst
 }
 
 /// strerror(3): musl's message table (static storage, never freed).
@@ -81,7 +84,7 @@ pub unsafe extern "C" fn steelc_memmove(
     n: usize,
 ) -> *mut c_void {
     // SAFETY: caller contract.
-    unsafe { kernels::memmove::memmove::<Swar>(dst.cast(), src.cast(), n) };
+    unsafe { dispatch::memmove(dst.cast(), src.cast(), n) };
     dst
 }
 
@@ -95,7 +98,7 @@ pub unsafe extern "C" fn steelc_mempcpy(
 ) -> *mut c_void {
     // SAFETY: caller contract.
     unsafe {
-        kernels::memcpy::memcpy::<Swar>(dst.cast(), src.cast(), n);
+        dispatch::memcpy(dst.cast(), src.cast(), n);
         dst.cast::<u8>().add(n).cast()
     }
 }
@@ -105,7 +108,7 @@ pub unsafe extern "C" fn steelc_mempcpy(
 #[no_mangle]
 pub unsafe extern "C" fn steelc_strncmp(a: *const u8, b: *const u8, n: usize) -> i32 {
     // SAFETY: caller contract.
-    unsafe { kernels::strcmp::strncmp(a, b, n) }
+    unsafe { dispatch::strncmp(a, b, n) }
 }
 
 /// # Safety
@@ -130,7 +133,7 @@ pub unsafe extern "C" fn steelc_strncasecmp(a: *const u8, b: *const u8, n: usize
 pub unsafe extern "C" fn steelc_strchr(s: *const u8, c: i32) -> *mut u8 {
     // SAFETY: caller contract.
     unsafe {
-        let i = kernels::strchr::strchrnul::<Swar>(s, c as u8);
+        let i = dispatch::strchrnul(s, c as u8);
         if *s.add(i) == c as u8 {
             s.add(i).cast_mut()
         } else {
@@ -144,10 +147,7 @@ pub unsafe extern "C" fn steelc_strchr(s: *const u8, c: i32) -> *mut u8 {
 #[no_mangle]
 pub unsafe extern "C" fn steelc_strchrnul(s: *const u8, c: i32) -> *mut u8 {
     // SAFETY: caller contract.
-    unsafe {
-        s.add(kernels::strchr::strchrnul::<Swar>(s, c as u8))
-            .cast_mut()
-    }
+    unsafe { s.add(dispatch::strchrnul(s, c as u8)).cast_mut() }
 }
 
 /// # Safety
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn steelc_strchrnul(s: *const u8, c: i32) -> *mut u8 {
 #[no_mangle]
 pub unsafe extern "C" fn steelc_strrchr(s: *const u8, c: i32) -> *mut u8 {
     // SAFETY: caller contract.
-    match unsafe { kernels::strchr::strrchr::<Swar>(s, c as u8) } {
+    match unsafe { dispatch::strrchr(s, c as u8) } {
         // SAFETY: offset inside the string.
         Some(i) => unsafe { s.add(i).cast_mut() },
         None => core::ptr::null_mut(),
@@ -167,7 +167,7 @@ pub unsafe extern "C" fn steelc_strrchr(s: *const u8, c: i32) -> *mut u8 {
 #[no_mangle]
 pub unsafe extern "C" fn steelc_memrchr(s: *const c_void, c: i32, n: usize) -> *mut c_void {
     // SAFETY: caller contract.
-    match unsafe { kernels::strchr::memrchr::<Swar>(s.cast(), c as u8, n) } {
+    match unsafe { dispatch::memrchr(s.cast(), c as u8, n) } {
         // SAFETY: offset < n.
         Some(i) => unsafe { s.cast::<u8>().add(i).cast_mut().cast() },
         None => core::ptr::null_mut(),
@@ -187,7 +187,7 @@ pub unsafe extern "C" fn steelc_strspn(s: *const u8, accept: *const u8) -> usize
 #[no_mangle]
 pub unsafe extern "C" fn steelc_strcspn(s: *const u8, reject: *const u8) -> usize {
     // SAFETY: caller contract.
-    unsafe { kernels::strspn::strcspn::<Swar>(s, reject) }
+    unsafe { dispatch::strcspn(s, reject) }
 }
 
 /// # Safety
@@ -196,7 +196,7 @@ pub unsafe extern "C" fn steelc_strcspn(s: *const u8, reject: *const u8) -> usiz
 pub unsafe extern "C" fn steelc_strpbrk(s: *const u8, set: *const u8) -> *mut u8 {
     // SAFETY: caller contract.
     unsafe {
-        let i = kernels::strspn::strcspn::<Swar>(s, set);
+        let i = dispatch::strcspn(s, set);
         if *s.add(i) != 0 {
             s.add(i).cast_mut()
         } else {
@@ -210,7 +210,7 @@ pub unsafe extern "C" fn steelc_strpbrk(s: *const u8, set: *const u8) -> *mut u8
 #[no_mangle]
 pub unsafe extern "C" fn steelc_stpcpy(dst: *mut u8, src: *const u8) -> *mut u8 {
     // SAFETY: caller contract.
-    unsafe { dst.add(kernels::strcpy::stpcpy::<Swar>(dst, src)) }
+    unsafe { dst.add(dispatch::stpcpy(dst, src)) }
 }
 
 /// # Safety
@@ -236,8 +236,8 @@ pub unsafe extern "C" fn steelc_strncpy(dst: *mut u8, src: *const u8, n: usize) 
 pub unsafe extern "C" fn steelc_strcat(dst: *mut u8, src: *const u8) -> *mut u8 {
     // SAFETY: caller contract.
     unsafe {
-        let dl = kernels::strlen::strlen::<Swar>(dst);
-        kernels::strcpy::stpcpy::<Swar>(dst.add(dl), src);
+        let dl = dispatch::strlen(dst);
+        dispatch::stpcpy(dst.add(dl), src);
     }
     dst
 }
@@ -255,7 +255,7 @@ pub unsafe extern "C" fn steelc_strncat(dst: *mut u8, src: *const u8, n: usize) 
 #[no_mangle]
 pub unsafe extern "C" fn steelc_strstr(hay: *const u8, needle: *const u8) -> *mut u8 {
     // SAFETY: caller contract.
-    match unsafe { kernels::twoway::strstr::<Swar>(hay, needle) } {
+    match unsafe { dispatch::strstr(hay, needle) } {
         // SAFETY: offset inside the string.
         Some(i) => unsafe { hay.add(i).cast_mut() },
         None => core::ptr::null_mut(),
@@ -272,7 +272,7 @@ pub unsafe extern "C" fn steelc_memmem(
     nn: usize,
 ) -> *mut c_void {
     // SAFETY: caller contract.
-    match unsafe { kernels::twoway::memmem::<Swar>(hay.cast(), hn, needle.cast(), nn) } {
+    match unsafe { dispatch::memmem(hay.cast(), hn, needle.cast(), nn) } {
         // SAFETY: offset < hn.
         Some(i) => unsafe { hay.cast::<u8>().add(i).cast_mut().cast() },
         None => core::ptr::null_mut(),
@@ -299,7 +299,7 @@ pub unsafe extern "C" fn steelc_strtok_r(
             *state = core::ptr::null_mut();
             return core::ptr::null_mut();
         }
-        let end = p.add(kernels::strspn::strcspn::<Swar>(p, sep));
+        let end = p.add(dispatch::strcspn(p, sep));
         if *end != 0 {
             *end = 0;
             *state = end.add(1);
@@ -335,13 +335,13 @@ pub unsafe extern "C" fn steelc_explicit_bzero(s: *mut c_void, n: usize) {
 pub unsafe extern "C" fn steelc_strdup(s: *const u8) -> *mut u8 {
     // SAFETY: caller contract.
     unsafe {
-        let n = kernels::strlen::strlen::<Swar>(s);
+        let n = dispatch::strlen(s);
         let p = steelc_alloc::malloc(n + 1);
         if p.is_null() {
             steelc_rt::errno::set(crate::errno::err::ENOMEM);
             return core::ptr::null_mut();
         }
-        kernels::memcpy::memcpy::<Swar>(p, s, n + 1);
+        dispatch::memcpy(p, s, n + 1);
         p
     }
 }
@@ -361,7 +361,7 @@ pub unsafe extern "C" fn steelc_strndup(s: *const u8, n: usize) -> *mut u8 {
             steelc_rt::errno::set(crate::errno::err::ENOMEM);
             return core::ptr::null_mut();
         }
-        kernels::memcpy::memcpy::<Swar>(p, s, l);
+        dispatch::memcpy(p, s, l);
         *p.add(l) = 0;
         p
     }
@@ -392,7 +392,7 @@ pub extern "C" fn steelc_strsignal(sig: i32) -> *const u8 {
 #[no_mangle]
 pub unsafe extern "C" fn steelc_bzero(s: *mut c_void, n: usize) {
     // SAFETY: caller contract.
-    unsafe { kernels::memset::memset::<Swar>(s.cast(), 0, n) }
+    unsafe { dispatch::memset(s.cast(), 0, n) }
 }
 
 /// # Safety
@@ -400,7 +400,7 @@ pub unsafe extern "C" fn steelc_bzero(s: *mut c_void, n: usize) {
 #[no_mangle]
 pub unsafe extern "C" fn steelc_bcopy(src: *const c_void, dst: *mut c_void, n: usize) {
     // SAFETY: caller contract.
-    unsafe { kernels::memmove::memmove::<Swar>(dst.cast(), src.cast(), n) }
+    unsafe { dispatch::memmove(dst.cast(), src.cast(), n) }
 }
 
 /// # Safety

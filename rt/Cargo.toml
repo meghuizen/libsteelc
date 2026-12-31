@@ -8,11 +8,14 @@ license.workspace = true
 [features]
 # Freestanding bring-up: _start (weak), main-thread TCB, init arrays, exit
 # path. Only for the dist staticlib; hosted builds boot via the host libc.
-boot = []
+# Boot fills simdstr's dispatch table before the RELRO seal, so the table
+# moves into .data.rel.ro in exactly the builds where boot runs.
+boot = ["dep:steelc-simdstr", "steelc-simdstr/relro-dispatch"]
 
 [dependencies]
 steelc-sys = { path = "../sys" }
 steelc-alloc = { path = "../alloc" }
+steelc-simdstr = { path = "../simdstr", optional = true }
 
 [lints]
 workspace = true

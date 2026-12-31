@@ -3,9 +3,21 @@ use crate::Lanes;
 
 /// # Safety
 /// `dst` is valid for `n` writable bytes.
+#[inline(always)]
 pub unsafe fn memset<L: Lanes>(dst: *mut u8, c: u8, n: usize) {
     let v = L::splat(c);
     let mut i = 0;
+    // 4-wide main loop (same rationale as memcpy).
+    while i + 4 * L::WIDTH <= n {
+        // SAFETY: in bounds by the loop condition.
+        unsafe {
+            v.store(dst.add(i));
+            v.store(dst.add(i + L::WIDTH));
+            v.store(dst.add(i + 2 * L::WIDTH));
+            v.store(dst.add(i + 3 * L::WIDTH));
+        }
+        i += 4 * L::WIDTH;
+    }
     while i + L::WIDTH <= n {
         // SAFETY: in bounds by the loop condition.
         unsafe { v.store(dst.add(i)) };

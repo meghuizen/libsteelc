@@ -54,6 +54,9 @@ fn critical(n: &[u8]) -> (usize, usize) {
     }
 }
 
+/// Floor of the lazy haystack discovery step (see `TwoWay::search`).
+const ENSURE_CHUNK: usize = 1024;
+
 struct TwoWay<'a> {
     needle: &'a [u8],
     /// Critical position.
@@ -99,16 +102,48 @@ impl<'a> TwoWay<'a> {
     /// is grown on demand by `ensure` (returns known valid length, which
     /// stops growing at a NUL for strstr). `ensure(k)` returns the
     /// currently proven length, at least `min(k, final length)`.
-    fn search(&self, h: *const u8, mut ensure: impl FnMut(usize) -> usize) -> Option<usize> {
+    #[inline(always)]
+    fn search<L: Lanes>(
+        &self,
+        h: *const u8,
+        mut ensure: impl FnMut(usize) -> usize,
+    ) -> Option<usize> {
         let m = self.needle.len();
+        let n0 = self.needle[0];
         let mut pos = 0;
         let mut mem = 0usize; // bytes at the left already known to match
         let mut known = ensure(m);
         loop {
             if pos + m > known {
-                known = ensure(pos + m);
+                // Ask for a growing chunk beyond the window: the lazy-NUL
+                // ensure of strstr then scans vectors in long runs instead
+                // of needle-sized nibbles (it stops at the NUL regardless).
+                // Doubling keeps the over-scan amortized: at most as many
+                // bytes beyond the match as were needed up to it.
+                known = ensure(pos + m + ENSURE_CHUNK.max(known));
                 if pos + m > known {
                     return None;
+                }
+            }
+            if mem == 0 {
+                // SIMD prefilter: with no memorized prefix, a match at
+                // `pos` requires h[pos] == needle[0]; jump there with the
+                // vector memchr. `pos` only ever moves forward, so the
+                // two-way linear bound is preserved.
+                // SAFETY: pos..known are proven readable bytes of h.
+                match unsafe { super::memchr::memchr::<L>(h.add(pos), n0, known - pos) } {
+                    Some(0) => {}
+                    Some(j) => {
+                        pos += j;
+                        continue; // re-check the window bound at the top
+                    }
+                    None => {
+                        // No candidate below `known`; the next possible
+                        // window starts there (the top of the loop grows
+                        // `known` or concludes no match).
+                        pos = known;
+                        continue;
+                    }
                 }
             }
             // Skip loop: last byte of the window must be a needle byte.
@@ -149,6 +184,7 @@ impl<'a> TwoWay<'a> {
 ///
 /// # Safety
 /// `hay` valid for `hn` bytes, `needle` for `nn` bytes.
+#[inline(always)]
 pub unsafe fn memmem<L: Lanes>(
     hay: *const u8,
     hn: usize,
@@ -167,7 +203,7 @@ pub unsafe fn memmem<L: Lanes>(
         // SAFETY: caller contract.
         return unsafe { super::memchr::memchr::<L>(hay, n[0], hn) };
     }
-    TwoWay::new(n).search(hay, |_| hn)
+    TwoWay::new(n).search::<L>(hay, |_| hn)
 }
 
 /// strstr(3): offset of `needle` in NUL-terminated `hay`, or None. The
@@ -176,6 +212,7 @@ pub unsafe fn memmem<L: Lanes>(
 ///
 /// # Safety
 /// Both pointers are NUL-terminated strings.
+#[inline(always)]
 pub unsafe fn strstr<L: Lanes>(hay: *const u8, needle: *const u8) -> Option<usize> {
     // SAFETY: caller contract.
     let nn = unsafe { super::strlen::strlen::<L>(needle) };
@@ -195,20 +232,36 @@ pub unsafe fn strstr<L: Lanes>(hay: *const u8, needle: *const u8) -> Option<usiz
         };
     }
     // Lazily proven haystack prefix: `proven` bytes are known non-NUL
-    // (so readable); `done` means the NUL was found at `proven`.
+    // (so readable); `done` means the NUL was found at `proven`. The scan
+    // for the NUL is the strlen kernel's shape: byte steps to the lane
+    // boundary, then ALIGNED vector loads only (an aligned read never
+    // crosses a page, so it is safe past `proven` up to the NUL's page).
     let mut proven = 0usize;
     let mut done = false;
+    let zero = L::splat(0);
     let ensure = |want: usize| -> usize {
-        while proven < want && !done {
-            // SAFETY: bytes [0, proven] are inside the string; reading
-            // one byte at `proven` is inside until the NUL is seen.
+        while !done && proven < want && !(hay as usize + proven).is_multiple_of(L::WIDTH) {
+            // SAFETY: bytes [0, proven) are non-NUL, so byte `proven` is
+            // still inside the string.
             if unsafe { *hay.add(proven) } == 0 {
                 done = true;
             } else {
                 proven += 1;
             }
         }
+        while !done && proven < want {
+            // SAFETY: hay+proven is WIDTH-aligned and byte `proven` is
+            // inside the string; an aligned read stays on its page.
+            let v = unsafe { L::load_aligned(hay.add(proven)) };
+            let m = v.eq_mask(zero);
+            if m != 0 {
+                proven += L::first_match(m);
+                done = true;
+            } else {
+                proven += L::WIDTH;
+            }
+        }
         proven
     };
-    TwoWay::new(n).search(hay, ensure)
+    TwoWay::new(n).search::<L>(hay, ensure)
 }

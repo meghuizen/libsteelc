@@ -5,5 +5,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# The dispatch table goes into .data.rel.ro and is written exactly once,
+# by rt's boot step 6 BEFORE the RELRO re-protect + mseal. Enabled by
+# steelc-rt's `boot` feature (the freestanding dist build); hosted builds
+# keep the table in .data and upgrade it from a pre-main constructor.
+relro-dispatch = []
+
+[dev-dependencies]
+steelc-sys = { path = "../sys" }
+
 [lints]
 workspace = true
