@@ -6,6 +6,7 @@
 mod alloc;
 mod process;
 mod pthread;
+mod stdio;
 mod string;
 
 /// Compiler-contract mem symbols (freestanding only): rustc/LLVM codegen
@@ -35,6 +36,13 @@ mod compiler_mem {
 
     /// # Safety
     /// C contract of memcmp.
+    /// LLVM loop-idiom recognition emits strlen calls.
+    #[no_mangle]
+    unsafe extern "C" fn strlen(s: *const u8) -> usize {
+        // SAFETY: C contract (NUL-terminated).
+        unsafe { crate::string::steelc_strlen(s) }
+    }
+
     #[no_mangle]
     unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
         unsafe { kernels::memcmp::memcmp::<Swar>(a.cast(), b.cast(), n) }

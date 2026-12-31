@@ -48,7 +48,8 @@ fn run_fini_arrays() {
 }
 
 /// C `exit`: atexit handlers (LIFO; handlers registered DURING exit run
-/// too, musl behavior), fini arrays, exit_group. Never returns.
+/// too, musl behavior), fini arrays, stdio flush, exit_group. Never
+/// returns.
 pub fn exit_process(code: i32) -> ! {
     loop {
         let n = ATEXIT_LEN.load(Ordering::Acquire).min(ATEXIT_CAP);
@@ -63,5 +64,19 @@ pub fn exit_process(code: i32) -> ! {
         }
     }
     run_fini_arrays();
+    // musl order: streams flush last, after atexit and fini.
+    let fl = STDIO_FLUSH.load(Ordering::Acquire);
+    if fl != 0 {
+        // SAFETY: only set_stdio_flush stores here, with a fn pointer.
+        unsafe { core::mem::transmute::<usize, fn()>(fl)() };
+    }
     sys::exit_group(code)
+}
+
+static STDIO_FLUSH: AtomicUsize = AtomicUsize::new(0);
+
+/// Register the stdio flush-all hook, run last in exit_process (musl
+/// order: after atexit handlers and fini arrays).
+pub fn set_stdio_flush(f: fn()) {
+    STDIO_FLUSH.store(f as usize, Ordering::Release);
 }

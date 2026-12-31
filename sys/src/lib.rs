@@ -494,3 +494,80 @@ pub fn futex_unlock_pi(addr: &core::sync::atomic::AtomicU32) -> isize {
         )
     }
 }
+
+/// An iovec as writev/readv want it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IoVec {
+    /// Start of the segment.
+    pub base: *const u8,
+    /// Length of the segment.
+    pub len: usize,
+}
+
+/// writev(2). Returns bytes written or -errno.
+///
+/// # Safety
+/// Every iovec must describe readable memory of its length.
+pub unsafe fn writev(fd: i32, iov: &[IoVec]) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::WRITEV,
+            fd as usize,
+            iov.as_ptr() as usize,
+            iov.len(),
+        )
+    }
+}
+
+/// readv(2). Returns bytes read or -errno.
+///
+/// # Safety
+/// Every iovec must describe writable memory of its length.
+pub unsafe fn readv(fd: i32, iov: &[IoVec]) -> isize {
+    // SAFETY: caller contract.
+    unsafe {
+        arch::syscall3(
+            arch::nr::READV,
+            fd as usize,
+            iov.as_ptr() as usize,
+            iov.len(),
+        )
+    }
+}
+
+/// TIOCGWINSZ probe: true when `fd` is a terminal (the musl trick — a
+/// winsize ioctl succeeds only on ttys and writes nothing secret).
+pub fn is_tty(fd: i32) -> bool {
+    let mut wsz = [0u16; 4];
+    // SAFETY: TIOCGWINSZ (0x5413 on all our arches) writes 8 bytes.
+    unsafe {
+        arch::syscall3(
+            arch::nr::IOCTL,
+            fd as usize,
+            0x5413,
+            wsz.as_mut_ptr() as usize,
+        ) == 0
+    }
+}
+
+/// pipe2(2) with O_CLOEXEC; extra_flags may add O_NONBLOCK (0o4000).
+/// Returns (read_fd, write_fd) or the -errno of the call.
+pub fn pipe2(extra_flags: usize) -> Result<(i32, i32), isize> {
+    let mut fds = [0i32; 2];
+    // SAFETY: the kernel fills two ints.
+    let r = unsafe {
+        arch::syscall3(
+            arch::nr::PIPE2,
+            fds.as_mut_ptr() as usize,
+            0o2000000 | extra_flags,
+            0,
+        )
+    };
+    if r == 0 {
+        Ok((fds[0], fds[1]))
+    } else {
+        Err(r)
+    }
+}

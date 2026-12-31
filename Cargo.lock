@@ -20,6 +20,7 @@ dependencies = [
  "steelc-alloc",
  "steelc-rt",
  "steelc-simdstr",
+ "steelc-stdio",
  "steelc-sys",
  "steelc-thread",
 ]
@@ -63,6 +64,11 @@ version = "0.0.1"
 [[package]]
 name = "steelc-stdio"
 version = "0.0.1"
+dependencies = [
+ "steelc-alloc",
+ "steelc-rt",
+ "steelc-sys",
+]
 
 [[package]]
 name = "steelc-sys"

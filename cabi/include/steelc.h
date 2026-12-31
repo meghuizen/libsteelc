@@ -133,6 +133,43 @@ int steelc_pthread_cancel(steelc_pthread_t t);
 int steelc_pthread_setcancelstate(int state, int *old);
 void steelc_pthread_testcancel(void);
 
+/* stdio family (steelc-stdio) */
+
+typedef struct steelc_FILE steelc_FILE;
+extern steelc_FILE *const steelc_stdin;
+extern steelc_FILE *const steelc_stdout;
+extern steelc_FILE *const steelc_stderr;
+
+#define STEELC_EOF (-1)
+#define STEELC_IOFBF 0
+#define STEELC_IOLBF 1
+#define STEELC_IONBF 2
+
+unsigned long steelc_fwrite(const void *ptr, unsigned long size, unsigned long nmemb, steelc_FILE *f);
+unsigned long steelc_fread(void *ptr, unsigned long size, unsigned long nmemb, steelc_FILE *f);
+int steelc_fputs(const char *s, steelc_FILE *f);
+int steelc_puts(const char *s);
+int steelc_fputc(int c, steelc_FILE *f);
+int steelc_putchar(int c);
+int steelc_fgetc(steelc_FILE *f);
+int steelc_getchar(void);
+char *steelc_fgets(char *s, int n, steelc_FILE *f);
+int steelc_fflush(steelc_FILE *f); /* NULL flushes all */
+int steelc_setvbuf(steelc_FILE *f, char *buf, int mode, unsigned long size);
+void steelc_setbuf(steelc_FILE *f, char *buf);
+int steelc_fileno(steelc_FILE *f);
+int steelc_feof(steelc_FILE *f);
+int steelc_ferror(steelc_FILE *f);
+void steelc_clearerr(steelc_FILE *f);
+steelc_FILE *steelc_fdopen(int fd, const char *mode);
+int steelc_fclose(steelc_FILE *f);
+void steelc_flockfile(steelc_FILE *f);
+int steelc_ftrylockfile(steelc_FILE *f);
+void steelc_funlockfile(steelc_FILE *f);
+/* steelc extension: async writer; fwrite never blocks on the peer until
+ * the ring is full (lossless backpressure, never dropped output). */
+int steelc_stdio_async(steelc_FILE *f, unsigned long ring_bytes);
+
 /* string family (steelc-simdstr) */
 void *steelc_memcpy(void *dst, const void *src, size_t n);
 void *steelc_memset(void *dst, int c, size_t n);

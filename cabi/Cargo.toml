@@ -16,6 +16,7 @@ steelc-alloc = { path = "../alloc" }
 steelc-sys = { path = "../sys" }
 steelc-rt = { path = "../rt" }
 steelc-thread = { path = "../thread" }
+steelc-stdio = { path = "../stdio" }
 
 [features]
 # Standalone staticlib build (cargo xtask dist): provides the panic handler

@@ -65,6 +65,13 @@ int main(int argc, char **argv, char **envp) {
     if (counter != 16000) return 23;
     if (!steelc_pthread_equal(steelc_pthread_self(), steelc_pthread_self())) return 24;
 
+    /* stdio in a freestanding world: buffered stdout + direct stderr +
+     * flush-all; exit must also flush any remainder. */
+    if (steelc_puts("boot: stdio up") < 0) return 25;
+    if (steelc_fputs("boot: stderr direct\n", steelc_stderr) != 0) return 26;
+    if (steelc_fputs("boot: tail without newline", steelc_stdout) != 0) return 27;
+    if (steelc_fflush(0) != 0) return 28;
+
     if (steelc_atexit(last_handler)) return 17;
     if (steelc_atexit(first_handler)) return 18;
     return 1; /* exit path must rewrite this to 42 via the handlers */

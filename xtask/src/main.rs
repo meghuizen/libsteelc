@@ -99,6 +99,8 @@ fn test(rest: &[String]) -> i32 {
                 "steelc-rt",
                 "-p",
                 "steelc-thread",
+                "-p",
+                "steelc-stdio",
                 "--target",
                 target,
             ]);

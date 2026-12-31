@@ -45,6 +45,14 @@ pub mod nr {
     pub const CLOCK_GETTIME: usize = 228;
     /// set_robust_list(2)
     pub const SET_ROBUST_LIST: usize = 273;
+    /// writev(2)
+    pub const WRITEV: usize = 20;
+    /// readv(2)
+    pub const READV: usize = 19;
+    /// ioctl(2)
+    pub const IOCTL: usize = 16;
+    /// pipe2(2)
+    pub const PIPE2: usize = 293;
     /// futex(2)
     pub const FUTEX: usize = 202;
 }

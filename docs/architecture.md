@@ -15,7 +15,15 @@ package, never part of libc.so.
 
 - cabi contains no logic: every export delegates. Audit = cabi vs the abi symbol list.
 - Components do not import each other, except named edges
-  (thread -> sys, stdio -> thread).
+  (thread -> sys, stdio -> thread). stdio buffers default to the pipe
+  capacity (64 KiB) with writev/readv coalescing — a shell-pipeline
+  filter pays one syscall per pipe-full, not per line — and offers an
+  opt-in lossless async writer (ring + flusher thread) so a slow peer
+  (terminal, pipe) never throttles the program; see stdio/src/lib.rs.
+  Multi-process: one flush is one write(2) ending on a newline boundary
+  for line-buffered streams, so kernel pipe atomicity (<= PIPE_BUF)
+  keeps parallel writers' lines intact, and the atfork prepare hook
+  flushes so children never duplicate buffered bytes.
 - Per-arch asm only in rt/asm and sys (start, setjmp/longjmp, syscall stubs).
 - No Rust panic/unwind across the C boundary; panic = abort.
 - unsafe only at the edges (sys, rt, cabi, simdstr/lanes); core logic is safe.

@@ -1,9 +1,14 @@
 [package]
 name = "steelc-stdio"
-description = "FILE, buffered IO, printf family incl. fortify variants"
+description = "stdio streams: bounds-checked buffers, pipe-sized batching, opt-in async stdout"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+steelc-sys = { path = "../sys" }
+steelc-rt = { path = "../rt" }
+steelc-alloc = { path = "../alloc" }
 
 [lints]
 workspace = true
