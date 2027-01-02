@@ -54,6 +54,45 @@ Everything goes through `cargo xtask <command>` (identical locally and in CI):
 - glibc test suite: ABI-neutral subset only; `tests/glibc-subset/nvt-list.txt`
   documents what is not applicable by construction (versioning, tunables, NSS).
 
+## Security & hardening
+
+Performance shares top billing with security: every number in the table
+below is measured with the hardening on. A perf optimization that
+weakens hardening is rejected unless it is an explicit, documented
+opt-in ([SECURITY.md](SECURITY.md)).
+
+Always on:
+
+- **Heap**: zero-on-free (≤1 KiB classes), a byte-budgeted quarantine
+  ring that delays reuse, allocator metadata out-of-line (never
+  addressable through the heap), per-thread shards, hardened size-class
+  checks on free.
+- **Control flow**: SIMD dispatch tables are sealed read-only (RELRO)
+  after startup; thread-control blocks carry a NUL-leading terminator
+  canary from kernel entropy.
+- **Dynamic linking**: W^X enforced, `DT_TEXTREL` rejected, hard limits
+  on every loader structure.
+- **Parsers**: every parser ships with a same-day fuzz target (TZif,
+  POSIX TZ, iconv, crypt settings, vDSO, printf, strtod, DNS, reloc).
+  Routines where both inputs are untrusted carry a proven worst-case
+  bound — quadratic blowup is rejected (two-way strstr, heap qsort,
+  Pike-VM regex). SIMD loads past a proven length are aligned-only and
+  never cross a page.
+- **Randomness**: `getrandom` via vDSO, `arc4random` from a per-thread
+  ChaCha20 buffer wiped on fork (`MADV_WIPEONFORK`).
+- **Crypto**: `crypt` speaks only modern schemes (sha256/512crypt,
+  bcrypt `$2b$`) in constant time; DES/MD5 are deliberately absent.
+  iconv's UTF-8 core makes CVE-2025-26519-class bugs structurally
+  impossible, pinned by a regression test.
+- **Supply chain**: MIT-only dependencies (prefer none, enforced by
+  `cargo deny`); glibc source is never read or copied.
+
+Planned next (see
+[docs/plans/hardening-fil-c-lessons.md](docs/plans/hardening-fil-c-lessons.md)):
+`_FORTIFY_SOURCE` runtime family, pointer mangling for stored handlers,
+ARM MTE and GWP-ASan-style sampling in the allocator, CET/BTI
+enablement.
+
 ## Benchmarks
 
 Static-linked C harness, identical flags per libc (`cargo xtask bench
@@ -76,9 +115,8 @@ signal. Full table and methodology: [docs/benchmarks.md](docs/benchmarks.md).
 | bench CPU total | 25.9 s | **14.4 s** | 85.1 s | 215.5 s |
 | bench peak RSS | 1776 KiB | 1324 KiB | **452 KiB** | 2008 KiB |
 
-Hardening stays on in every row (canaries, zero-on-free ≤1 KiB,
-quarantine, sealed dispatch tables); no benchmark is run in a weakened
-mode.
+No benchmark is run in a weakened mode: every row above was measured
+with all of the hardening from the previous section enabled.
 
 ## License
 
