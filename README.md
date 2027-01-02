@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/libsteelc-logo.png" alt="libsteelc" width="480">
+</p>
+
 # libsteelc
 
 A libc in Rust: a full musl-ABI drop-in replacement, MIT-licensed, secure by
