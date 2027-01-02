@@ -63,10 +63,15 @@ opt-in ([SECURITY.md](SECURITY.md)).
 
 Always on:
 
-- **Heap**: zero-on-free (≤1 KiB classes), a byte-budgeted quarantine
-  ring that delays reuse, allocator metadata out-of-line (never
-  addressable through the heap), per-thread shards, hardened size-class
-  checks on free.
+- **Use-after-free / double-free** — the most common class of C memory
+  bugs: freed slots enter a byte-budgeted quarantine ring that delays
+  reuse and randomizes placement, small frees (≤1 KiB) are zeroed so
+  dangling reads yield nothing, and free() validates ownership — a
+  double free, invalid free or foreign-pointer free aborts instead of
+  corrupting state. ARM MTE (planned) upgrades this to a hardware fault
+  on the dangling access itself.
+- **Heap**: allocator metadata out-of-line (never addressable through
+  the heap), per-thread shards, hardened size-class checks on free.
 - **Control flow**: SIMD dispatch tables are sealed read-only (RELRO)
   after startup; thread-control blocks carry a NUL-leading terminator
   canary from kernel entropy.
